@@ -1,14 +1,18 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Mic, Pill, ShieldAlert, SkipForward, Volume2 } from 'lucide-react';
 import { SAMPLE_PRESCRIPTION_MEDICINES } from '../data/prototypeClinicalData';
-import { speakText } from '../modules/speech/voiceEngine';
-import type { SupportedLanguage } from '../types/language';
+import { SCREEN_COPY, type SupportedLanguage } from '../types/language';
 
 interface RemindersScreenProps {
   language: SupportedLanguage;
   isVerified: boolean;
   onGoToPrescription: () => void;
   onRequestVoice: (lang: SupportedLanguage, onTranscript: (text: string) => void) => void;
+  onSpeakAndListen: (
+    text: string,
+    lang: SupportedLanguage,
+    onNextTranscript?: (text: string) => void
+  ) => void;
 }
 
 type MedStatus = 'pending' | 'taken' | 'skipped';
@@ -18,43 +22,62 @@ export function RemindersScreen({
   isVerified,
   onGoToPrescription,
   onRequestVoice,
+  onSpeakAndListen,
 }: RemindersScreenProps) {
+  const screenCopy = SCREEN_COPY[language];
   const [statuses, setStatuses] = useState<Record<string, MedStatus>>({
     'paracetamol-500': 'taken',
     'amoxicillin-500': 'pending',
     'pantoprazole-40': 'pending',
   });
   const [voiceAnswer, setVoiceAnswer] = useState('');
+  const hasGuidedRef = useRef(false);
 
   const handleStatusChange = (id: string, status: MedStatus) => {
     setStatuses((prev) => ({ ...prev, [id]: status }));
   };
 
-  const answerMedicationQuery = (_queryText?: string) => {
-    const nextMed =
-      SAMPLE_PRESCRIPTION_MEDICINES.find((med) => statuses[med.id] === 'pending') ||
-      SAMPLE_PRESCRIPTION_MEDICINES[0];
+  const answerMedicationQuery = useCallback(
+    (_queryText?: string) => {
+      const nextMed =
+        SAMPLE_PRESCRIPTION_MEDICINES.find((med) => statuses[med.id] === 'pending') ||
+        SAMPLE_PRESCRIPTION_MEDICINES[0];
 
-    const replyByLang: Record<SupportedLanguage, string> = {
-      en: `Next due (${nextMed.timing}): Take ${nextMed.name}, ${nextMed.dosage}, ${nextMed.mealInstruction.toLowerCase()}.`,
-      ta: `அடுத்த மருந்து (${nextMed.timing}): ${nextMed.name}, ${nextMed.dosage}, ${nextMed.mealInstruction === 'After food' ? 'உணவுக்குப் பிறகு' : 'உணவுக்கு முன்'} எடுக்கவும்.`,
-      hi: `अगली दवा (${nextMed.timing}): ${nextMed.name}, ${nextMed.dosage}, ${nextMed.mealInstruction === 'After food' ? 'खाने के बाद' : 'खाने से पहले'} लें।`,
+      const replyByLang: Record<SupportedLanguage, string> = {
+        en: `From the ${isVerified ? 'verified' : 'demo'} schedule, next due (${nextMed.timing}): Take ${nextMed.name}, ${nextMed.dosage}, ${nextMed.mealInstruction.toLowerCase()}.`,
+        ta: `${isVerified ? 'உறுதிப்படுத்தப்பட்ட' : 'மாதிரி'} அட்டவணைப்படி (${nextMed.timing}): ${nextMed.name}, ${nextMed.dosage}, ${nextMed.mealInstruction === 'After food' ? 'உணவுக்குப் பிறகு' : 'உணவுக்கு முன்'} எடுக்கவும்.`,
+        hi: `${isVerified ? 'सत्यापित' : 'डेमो'} शेड्यूल के अनुसार (${nextMed.timing}): ${nextMed.name}, ${nextMed.dosage}, ${nextMed.mealInstruction === 'After food' ? 'खाने के बाद' : 'खाने से पहले'} लें।`,
+      };
+
+      const reply = replyByLang[language];
+      setVoiceAnswer(reply);
+      onSpeakAndListen(reply, language, answerMedicationQuery);
+    },
+    [isVerified, language, onSpeakAndListen, statuses]
+  );
+
+  useEffect(() => {
+    if (hasGuidedRef.current) return;
+    hasGuidedRef.current = true;
+
+    const introByLang: Record<SupportedLanguage, string> = {
+      en: 'What medication information do you need? You can ask which tablet to take now.',
+      ta: 'உங்களுக்கு எந்த மருந்து தகவல் வேண்டும்? இப்போது எந்த மாத்திரை போட வேண்டும் என்று கேட்கலாம்.',
+      hi: 'आपको दवा के बारे में क्या जानकारी चाहिए? आप पूछ सकते हैं कि अभी कौन सी गोली लेनी है।',
     };
 
-    const reply = replyByLang[language];
-    setVoiceAnswer(reply);
-    speakText(reply, language);
-  };
+    onSpeakAndListen(introByLang[language], language, answerMedicationQuery);
+  }, [answerMedicationQuery, language, onSpeakAndListen]);
 
   return (
-    <div className="space-y-5">
+    <div className="animate-page-in space-y-5">
       <div className="glass-panel rounded-3xl p-5 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">Medication Reminders</h1>
-            <p className="text-xs text-slate-600 sm:text-sm">
-              Verified schedule with food timing and voice queries.
-            </p>
+            <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
+              {screenCopy.remindersTitle}
+            </h1>
+            <p className="text-xs text-slate-600 sm:text-sm">{screenCopy.remindersSub}</p>
           </div>
           <span
             className={`rounded-full px-3 py-1 text-xs font-semibold ${
@@ -63,7 +86,7 @@ export function RemindersScreen({
                 : 'border border-amber-200 bg-amber-50 text-amber-800'
             }`}
           >
-            {isVerified ? 'Schedule Verified' : 'Awaiting Doctor Verification'}
+            {isVerified ? 'Schedule Verified' : 'Demo Schedule · Awaiting Verification'}
           </span>
         </div>
 
@@ -87,7 +110,7 @@ export function RemindersScreen({
           <button
             type="button"
             onClick={() => onRequestVoice(language, answerMedicationQuery)}
-            className="inline-flex items-center gap-2 rounded-2xl bg-teal-600 px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-teal-700"
+            className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-teal-600 to-cyan-600 px-4 py-3 text-sm font-bold text-white shadow-sm hover:opacity-95"
           >
             <Mic className="h-4 w-4" aria-hidden="true" />
             <span>Ask by Voice</span>
@@ -110,13 +133,17 @@ export function RemindersScreen({
       </div>
 
       <div className="space-y-3">
-        {SAMPLE_PRESCRIPTION_MEDICINES.map((med) => {
+        {SAMPLE_PRESCRIPTION_MEDICINES.map((med, idx) => {
           const status = statuses[med.id] || 'pending';
           return (
             <div key={med.id} className="glass-card rounded-2xl p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-teal-50 text-teal-700">
+                  <div
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+                      idx === 1 ? 'bg-rose-50 text-rose-600' : 'bg-teal-50 text-teal-700'
+                    }`}
+                  >
                     <Pill className="h-5 w-5" aria-hidden="true" />
                   </div>
                   <div>
@@ -164,4 +191,3 @@ export function RemindersScreen({
     </div>
   );
 }
-

@@ -1,23 +1,31 @@
-import { useState } from 'react';
-import { Bell, CalendarCheck, Hospital, Mic, UserCheck, Volume2 } from 'lucide-react';
-import { speakText } from '../modules/speech/voiceEngine';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Bell, CalendarCheck, Hospital, Mic, Volume2 } from 'lucide-react';
+import { isAffirmativeResponse } from '../modules/speech/voiceEngine';
 import type { AppointmentRecord } from '../services/api';
-import type { SupportedLanguage } from '../types/language';
+import { SCREEN_COPY, type SupportedLanguage } from '../types/language';
 
 interface FollowUpScreenProps {
   language: SupportedLanguage;
   latestBooking: AppointmentRecord | null;
   onRequestVoice: (lang: SupportedLanguage, onTranscript: (text: string) => void) => void;
+  onSpeakAndListen: (
+    text: string,
+    lang: SupportedLanguage,
+    onNextTranscript?: (text: string) => void
+  ) => void;
 }
 
 export function FollowUpScreen({
   language,
   latestBooking,
   onRequestVoice,
+  onSpeakAndListen,
 }: FollowUpScreenProps) {
+  const screenCopy = SCREEN_COPY[language];
   const [remindDayBefore, setRemindDayBefore] = useState(true);
   const [remindMorningOf, setRemindMorningOf] = useState(true);
   const [voiceReply, setVoiceReply] = useState('');
+  const hasGuidedRef = useRef(false);
 
   const doctorName = latestBooking?.doctorName || 'Dr. R. Suresh';
   const specialty = latestBooking?.specialty || 'General Medicine';
@@ -25,26 +33,57 @@ export function FollowUpScreen({
   const dateLabel = latestBooking?.dateLabel || 'Jan 31, 2025 (Fri)';
   const slot = latestBooking?.slot || '10:30 AM';
 
-  const answerFollowUpQuery = () => {
-    const replyByLang: Record<SupportedLanguage, string> = {
-      en: `Your next appointment is on ${dateLabel} at ${slot} with ${doctorName} (${hospitalName}).`,
-      ta: `உங்கள் அடுத்த appointment ${dateLabel} அன்று ${slot} மணிக்கு ${doctorName} (${hospitalName}) உடன் உள்ளது.`,
-      hi: `आपका अगला अपॉइंटमेंट ${dateLabel} को ${slot} बजे ${doctorName} (${hospitalName}) के साथ है।`,
+  const handleFollowUpVoiceResponse = useCallback(
+    (spokenText: string) => {
+      if (isAffirmativeResponse(spokenText)) {
+        setRemindDayBefore(true);
+        setRemindMorningOf(true);
+        const enabledByLang: Record<SupportedLanguage, string> = {
+          en: 'Follow-up reminders are enabled for 1 day before and the morning of your visit.',
+          ta: 'உங்கள் தொடர் சிகிச்சை நினைவூட்டல்கள் 1 நாள் முன்பும் அன்றைய காலையும் இயக்கப்பட்டுள்ளன.',
+          hi: 'आपके फॉलो-अप रिमाइंडर 1 दिन पहले और अपॉइंटमेंट की सुबह के लिए चालू कर दिए गए हैं।',
+        };
+        const msg = enabledByLang[language];
+        setVoiceReply(msg);
+        onSpeakAndListen(msg, language, handleFollowUpVoiceResponse);
+        return;
+      }
+
+      const replyByLang: Record<SupportedLanguage, string> = {
+        en: `Your next appointment is on ${dateLabel} at ${slot} with ${doctorName} (${hospitalName}).`,
+        ta: `உங்கள் அடுத்த appointment ${dateLabel} அன்று ${slot} மணிக்கு ${doctorName} (${hospitalName}) உடன் உள்ளது.`,
+        hi: `आपका अगला अपॉइंटमेंट ${dateLabel} को ${slot} बजे ${doctorName} (${hospitalName}) के साथ है।`,
+      };
+      const reply = replyByLang[language];
+      setVoiceReply(reply);
+      onSpeakAndListen(reply, language, handleFollowUpVoiceResponse);
+    },
+    [dateLabel, doctorName, hospitalName, language, onSpeakAndListen, slot]
+  );
+
+  useEffect(() => {
+    if (hasGuidedRef.current) return;
+    hasGuidedRef.current = true;
+
+    const introByLang: Record<SupportedLanguage, string> = {
+      en: `Your upcoming appointment is with ${doctorName} at ${hospitalName} on ${dateLabel} at ${slot}. Would you like reminders enabled?`,
+      ta: `உங்கள் அடுத்த appointment ${doctorName} (${hospitalName}) உடன் ${dateLabel}, ${slot} மணிக்கு உள்ளது. நினைவூட்டல்களை இயக்கலாமா?`,
+      hi: `आपका अगला अपॉइंटमेंट ${doctorName} (${hospitalName}) के साथ ${dateLabel} को ${slot} बजे है। क्या आप रिमाइंडर चालू करना चाहते हैं?`,
     };
-    const reply = replyByLang[language];
-    setVoiceReply(reply);
-    speakText(reply, language);
-  };
+    const msg = introByLang[language];
+    setVoiceReply(msg);
+    onSpeakAndListen(msg, language, handleFollowUpVoiceResponse);
+  }, [dateLabel, doctorName, handleFollowUpVoiceResponse, hospitalName, language, onSpeakAndListen, slot]);
 
   return (
-    <div className="space-y-5">
+    <div className="animate-page-in space-y-5">
       <div className="glass-panel rounded-3xl p-5 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">Follow-Up Appointments</h1>
-            <p className="text-xs text-slate-600 sm:text-sm">
-              Track your upcoming visit and manage reminder alerts.
-            </p>
+            <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
+              {screenCopy.followupsTitle}
+            </h1>
+            <p className="text-xs text-slate-600 sm:text-sm">{screenCopy.followupsSub}</p>
           </div>
           <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
             Confirmed {latestBooking ? `(${latestBooking.bookingReference})` : '(Sample)'}
@@ -54,9 +93,11 @@ export function FollowUpScreen({
         <div className="glass-card rounded-2xl p-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-100 text-teal-700">
-                <UserCheck className="h-6 w-6" aria-hidden="true" />
-              </div>
+              <img
+                src="/images/doctor-avatar.jpg"
+                alt={doctorName}
+                className="h-14 w-14 rounded-2xl border border-teal-200 object-cover"
+              />
               <div>
                 <p className="text-base font-bold text-slate-900">{doctorName}</p>
                 <p className="text-xs font-medium text-slate-600">{specialty}</p>
@@ -107,15 +148,15 @@ export function FollowUpScreen({
         <div className="mt-5 flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={() => onRequestVoice(language, answerFollowUpQuery)}
-            className="inline-flex items-center gap-2 rounded-2xl bg-teal-600 px-4 py-3 text-sm font-bold text-white shadow-sm hover:bg-teal-700"
+            onClick={() => onRequestVoice(language, handleFollowUpVoiceResponse)}
+            className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-teal-600 to-cyan-600 px-4 py-3 text-sm font-bold text-white shadow-sm hover:opacity-95"
           >
             <Mic className="h-4 w-4" aria-hidden="true" />
             <span>Ask Follow-Up by Voice</span>
           </button>
           <button
             type="button"
-            onClick={answerFollowUpQuery}
+            onClick={() => handleFollowUpVoiceResponse('Enoda next appointment eppo?')}
             className="rounded-2xl border border-teal-200 bg-white px-4 py-3 text-xs font-semibold text-teal-800 hover:bg-teal-50"
           >
             “Enoda next appointment eppo?”
@@ -132,4 +173,3 @@ export function FollowUpScreen({
     </div>
   );
 }
-

@@ -16,10 +16,18 @@ A responsive, glassmorphic voice-first healthcare companion supporting **Tamil**
 
 ## Quick Start
 
-### Docker Compose (No `.env` or API keys required)
+### Production Mode (Docker Compose, no `.env` or API keys required)
 
 ```bash
 docker compose up --build
+```
+
+### Development Mode with Hot Reload (Docker Compose)
+
+Reflects frontend (Vite HMR) and backend (`tsx watch`) changes automatically without rebuilding containers:
+
+```bash
+docker compose -f compose.dev.yaml up --build
 ```
 
 - Frontend: `http://localhost:5173`

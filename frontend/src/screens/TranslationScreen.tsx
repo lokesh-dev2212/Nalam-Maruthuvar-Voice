@@ -1,11 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, CheckCircle2, Mic, Volume2 } from 'lucide-react';
 import { SAMPLE_TRANSLATION_PHRASES } from '../data/prototypeClinicalData';
-import { speakText } from '../modules/speech/voiceEngine';
-import { SUPPORTED_LANGUAGES, type SupportedLanguage } from '../types/language';
+import { detectSpokenLanguage, speakText } from '../modules/speech/voiceEngine';
+import { SCREEN_COPY, SUPPORTED_LANGUAGES, type SupportedLanguage } from '../types/language';
 
 interface TranslationScreenProps {
+  language: SupportedLanguage;
   onRequestVoice: (lang: SupportedLanguage, onTranscript: (text: string) => void) => void;
+  onSpeakAndListen: (
+    text: string,
+    lang: SupportedLanguage,
+    onNextTranscript?: (text: string) => void
+  ) => void;
 }
 
 interface TranslationTurn {
@@ -18,9 +24,16 @@ interface TranslationTurn {
   confirmed: boolean;
 }
 
-export function TranslationScreen({ onRequestVoice }: TranslationScreenProps) {
-  const [patientLang, setPatientLang] = useState<SupportedLanguage>('ta');
-  const [doctorLang, setDoctorLang] = useState<SupportedLanguage>('en');
+export function TranslationScreen({
+  language,
+  onRequestVoice,
+  onSpeakAndListen,
+}: TranslationScreenProps) {
+  const screenCopy = SCREEN_COPY[language];
+  const [patientLang, setPatientLang] = useState<SupportedLanguage>(language);
+  const [doctorLang, setDoctorLang] = useState<SupportedLanguage>(
+    language === 'en' ? 'ta' : 'en'
+  );
   const [turns, setTurns] = useState<TranslationTurn[]>(() =>
     SAMPLE_TRANSLATION_PHRASES.map((item, idx) => ({
       id: `sample-${idx}`,
@@ -29,10 +42,7 @@ export function TranslationScreen({ onRequestVoice }: TranslationScreenProps) {
     }))
   );
 
-  const handleSwap = () => {
-    setPatientLang(doctorLang);
-    setDoctorLang(patientLang);
-  };
+  const hasGuidedRef = useRef(false);
 
   const addCapturedTurn = (role: 'patient' | 'doctor', spokenText: string) => {
     const sourceLang = role === 'patient' ? patientLang : doctorLang;
@@ -43,10 +53,39 @@ export function TranslationScreen({ onRequestVoice }: TranslationScreenProps) {
       sourceLang,
       targetLang,
       original: spokenText,
-      translated: `[Pending AI Medical Translation API (${sourceLang.toUpperCase()} → ${targetLang.toUpperCase()})] Captured: "${spokenText}"`,
+      translated: `[Live AI Medical Translation API pending (${sourceLang.toUpperCase()} → ${targetLang.toUpperCase()})] Captured speech: "${spokenText}"`,
       confirmed: false,
     };
     setTurns((prev) => [turn, ...prev]);
+  };
+
+  useEffect(() => {
+    if (hasGuidedRef.current) return;
+    hasGuidedRef.current = true;
+
+    const guidanceByLang: Record<SupportedLanguage, string> = {
+      en: 'Doctor-patient translation is ready. Tell me the patient language, or tap Patient Speak or Doctor Speak. Note: live AI medical translation is pending integration.',
+      ta: 'மருத்துவர்-நோயாளி மொழிபெயர்ப்பு தயார். நோயாளி மொழியைச் சொல்லுங்கள் அல்லது கீழே உள்ள Speak பொத்தானை அழுத்தவும்.',
+      hi: 'डॉक्टर-मरीज़ अनुवाद तैयार है। मरीज़ की भाषा बताएं या नीचे स्पीक बटन दबाएं। लाइव AI अनुवाद एकीकरण अभी बाकी है।',
+    };
+
+    onSpeakAndListen(guidanceByLang[language], language, (spokenText) => {
+      const detected = detectSpokenLanguage(spokenText);
+      if (detected) {
+        setPatientLang(detected);
+        onSpeakAndListen(
+          `Patient language set to ${detected.toUpperCase()}. Tap Patient Speak or Doctor Speak to capture conversation.`,
+          language
+        );
+      } else {
+        addCapturedTurn('patient', spokenText);
+      }
+    });
+  }, [language, onSpeakAndListen]);
+
+  const handleSwap = () => {
+    setPatientLang(doctorLang);
+    setDoctorLang(patientLang);
   };
 
   const toggleConfirm = (id: string) => {
@@ -56,16 +95,14 @@ export function TranslationScreen({ onRequestVoice }: TranslationScreenProps) {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="animate-page-in space-y-5">
       <div className="glass-panel rounded-3xl p-5 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
-              Doctor–Patient Translation
+              {screenCopy.translationTitle}
             </h1>
-            <p className="text-xs text-slate-600 sm:text-sm">
-              Independent speaking controls for patient and doctor with voice playback.
-            </p>
+            <p className="text-xs text-slate-600 sm:text-sm">{screenCopy.translationSub}</p>
           </div>
           <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
             Live AI Translation Pending
@@ -74,13 +111,20 @@ export function TranslationScreen({ onRequestVoice }: TranslationScreenProps) {
 
         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
           <div className="glass-card rounded-2xl p-3">
-            <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Patient
-            </label>
+            <div className="mb-1.5 flex items-center gap-2">
+              <img
+                src="/images/patient-avatar.jpg"
+                alt="Patient"
+                className="h-7 w-7 rounded-full border border-teal-200 object-cover"
+              />
+              <label className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Patient
+              </label>
+            </div>
             <select
               value={patientLang}
               onChange={(e) => setPatientLang(e.target.value as SupportedLanguage)}
-              className="mt-1 w-full rounded-xl border border-teal-200 bg-white px-2.5 py-2 text-sm font-semibold text-slate-800"
+              className="w-full rounded-xl border border-teal-200 bg-white px-2.5 py-2 text-sm font-semibold text-slate-800"
             >
               {SUPPORTED_LANGUAGES.map((lang) => (
                 <option key={lang.code} value={lang.code}>
@@ -100,13 +144,20 @@ export function TranslationScreen({ onRequestVoice }: TranslationScreenProps) {
           </button>
 
           <div className="glass-card rounded-2xl p-3">
-            <label className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              Doctor
-            </label>
+            <div className="mb-1.5 flex items-center gap-2">
+              <img
+                src="/images/doctor-avatar.jpg"
+                alt="Doctor"
+                className="h-7 w-7 rounded-full border border-cyan-200 object-cover"
+              />
+              <label className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Doctor
+              </label>
+            </div>
             <select
               value={doctorLang}
               onChange={(e) => setDoctorLang(e.target.value as SupportedLanguage)}
-              className="mt-1 w-full rounded-xl border border-teal-200 bg-white px-2.5 py-2 text-sm font-semibold text-slate-800"
+              className="w-full rounded-xl border border-teal-200 bg-white px-2.5 py-2 text-sm font-semibold text-slate-800"
             >
               {SUPPORTED_LANGUAGES.map((lang) => (
                 <option key={lang.code} value={lang.code}>
@@ -121,7 +172,7 @@ export function TranslationScreen({ onRequestVoice }: TranslationScreenProps) {
           <button
             type="button"
             onClick={() => onRequestVoice(patientLang, (text) => addCapturedTurn('patient', text))}
-            className="flex items-center justify-center gap-2 rounded-2xl bg-teal-600 px-4 py-3.5 text-sm font-bold text-white shadow-sm hover:bg-teal-700"
+            className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-teal-600 to-teal-500 px-4 py-3.5 text-sm font-bold text-white shadow-sm hover:opacity-95"
           >
             <Mic className="h-5 w-5" aria-hidden="true" />
             <span>Patient Speak ({patientLang.toUpperCase()})</span>
@@ -129,7 +180,7 @@ export function TranslationScreen({ onRequestVoice }: TranslationScreenProps) {
           <button
             type="button"
             onClick={() => onRequestVoice(doctorLang, (text) => addCapturedTurn('doctor', text))}
-            className="flex items-center justify-center gap-2 rounded-2xl bg-cyan-600 px-4 py-3.5 text-sm font-bold text-white shadow-sm hover:bg-cyan-700"
+            className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-600 to-sky-500 px-4 py-3.5 text-sm font-bold text-white shadow-sm hover:opacity-95"
           >
             <Mic className="h-5 w-5" aria-hidden="true" />
             <span>Doctor Speak ({doctorLang.toUpperCase()})</span>
@@ -141,16 +192,27 @@ export function TranslationScreen({ onRequestVoice }: TranslationScreenProps) {
         {turns.map((turn) => (
           <div key={turn.id} className="glass-card rounded-2xl p-4">
             <div className="mb-2 flex items-center justify-between gap-2">
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                  turn.role === 'patient'
-                    ? 'bg-teal-100 text-teal-800'
-                    : 'bg-cyan-100 text-cyan-800'
-                }`}
-              >
-                {turn.role === 'patient' ? 'Patient' : 'Doctor'} ({turn.sourceLang.toUpperCase()} →{' '}
-                {turn.targetLang.toUpperCase()})
-              </span>
+              <div className="flex items-center gap-2">
+                <img
+                  src={
+                    turn.role === 'patient'
+                      ? '/images/patient-avatar.jpg'
+                      : '/images/doctor-avatar.jpg'
+                  }
+                  alt={turn.role}
+                  className="h-7 w-7 rounded-full object-cover"
+                />
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                    turn.role === 'patient'
+                      ? 'bg-teal-100 text-teal-800'
+                      : 'bg-cyan-100 text-cyan-800'
+                  }`}
+                >
+                  {turn.role === 'patient' ? 'Patient' : 'Doctor'} ({turn.sourceLang.toUpperCase()} →{' '}
+                  {turn.targetLang.toUpperCase()})
+                </span>
+              </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -184,4 +246,3 @@ export function TranslationScreen({ onRequestVoice }: TranslationScreenProps) {
     </div>
   );
 }
-

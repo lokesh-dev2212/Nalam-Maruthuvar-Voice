@@ -1,9 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell } from './components/AppShell';
-import { ConsentBanner } from './components/ConsentBanner';
+import { LanguageOnboarding } from './components/LanguageOnboarding';
+import { WelcomeSplash } from './components/WelcomeSplash';
 import {
+  detectGlobalVoiceCommand,
+  detectNavigationIntent,
+  isBrowserSpeechSupported,
   speakText,
   startVoiceCapture,
+  stopSpeaking,
   stopVoiceCapture,
 } from './modules/speech/voiceEngine';
 import { AppointmentsScreen } from './screens/AppointmentsScreen';
@@ -12,28 +17,87 @@ import { HomeScreen } from './screens/HomeScreen';
 import { PrescriptionScreen } from './screens/PrescriptionScreen';
 import { RemindersScreen } from './screens/RemindersScreen';
 import { TranslationScreen } from './screens/TranslationScreen';
-import { checkBackendHealth, type AppointmentRecord } from './services/api';
+import {
+  checkBackendHealth,
+  fetchSessionBookings,
+  type AppointmentRecord,
+} from './services/api';
 import { WELCOME_COPY, type SupportedLanguage, type VoiceState } from './types/language';
 import type { ScreenId } from './types/navigation';
 
+const LANGUAGE_STORAGE_KEY = 'nalam_preferred_language';
+const VOICE_AUTH_STORAGE_KEY = 'nalam_voice_authorized';
+
+const DASHBOARD_GREETING: Record<SupportedLanguage, string> = {
+  ta: 'வணக்கம்! இன்று நான் உங்களுக்கு எப்படி உதவலாம்?',
+  en: 'Hello! How can I help you today?',
+  hi: 'नमस्ते! आज मैं आपकी कैसे मदद कर सकता हूँ?',
+};
+
+function getSavedLanguage(): SupportedLanguage | null {
+  if (typeof window === 'undefined') return null;
+  const stored = window.localStorage.getItem(LANGUAGE_STORAGE_KEY);
+  if (stored === 'ta' || stored === 'en' || stored === 'hi') {
+    return stored;
+  }
+  return null;
+}
+
+function getSavedVoiceAuth(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.localStorage.getItem(VOICE_AUTH_STORAGE_KEY) === 'true';
+}
+
 export function App() {
+  const [savedLanguage] = useState<SupportedLanguage | null>(() => getSavedLanguage());
+  const [appPhase, setAppPhase] = useState<'splash' | 'onboarding' | 'dashboard'>('splash');
   const [activeScreen, setActiveScreen] = useState<ScreenId>('home');
-  const [language, setLanguage] = useState<SupportedLanguage>('en');
+  const [language, setLanguage] = useState<SupportedLanguage>(() => savedLanguage || 'en');
   const [backendStatus, setBackendStatus] = useState<'checking' | 'connected' | 'offline'>(
     'checking'
   );
   const [voiceState, setVoiceState] = useState<VoiceState>('idle');
+  const [isConversationActive, setIsConversationActive] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [assistantReply, setAssistantReply] = useState('');
   const [appointmentQuery, setAppointmentQuery] = useState('');
-  const [latestBooking, setLatestBooking] = useState<AppointmentRecord | null>(null);
+  const [bookings, setBookings] = useState<AppointmentRecord[]>([]);
+  const [bookingsLoading, setBookingsLoading] = useState(false);
+  const [bookingsError, setBookingsError] = useState('');
   const [isPrescriptionVerified, setIsPrescriptionVerified] = useState(false);
 
-  const [hasConsent, setHasConsent] = useState(false);
-  const [showConsentModal, setShowConsentModal] = useState(false);
-  const [pendingVoiceAction, setPendingVoiceAction] = useState<(() => void) | null>(null);
+  const hasGreetedDashboardRef = useRef(false);
+  const isConversationActiveRef = useRef(false);
+  const isVoiceAuthorizedRef = useRef(getSavedVoiceAuth());
+  const previousScreenRef = useRef<ScreenId>('home');
+  const speakAndListenRef = useRef<
+    (text: string, speakLang: SupportedLanguage, onNextTranscript?: (spokenText: string) => void) => void
+  >(() => {});
+  const routeHomeIntentRef = useRef<(spokenText: string) => void>(() => {});
+  const lastSpokenRef = useRef<{
+    text: string;
+    lang: SupportedLanguage;
+    onNext?: (spokenText: string) => void;
+  } | null>(null);
 
-  const copy = WELCOME_COPY[language];
+  useEffect(() => {
+    isConversationActiveRef.current = isConversationActive;
+  }, [isConversationActive]);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.permissions?.query) return;
+    navigator.permissions
+      .query({ name: 'microphone' as PermissionName })
+      .then((status) => {
+        if (status.state === 'granted') {
+          isVoiceAuthorizedRef.current = true;
+          window.localStorage.setItem(VOICE_AUTH_STORAGE_KEY, 'true');
+        }
+      })
+      .catch(() => {
+        // Permissions API not supported for microphone in this browser
+      });
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -49,92 +113,214 @@ export function App() {
     };
   }, []);
 
-  const routeHomeIntent = (spokenText: string) => {
-    setTranscript(spokenText);
-    setVoiceState('processing');
-    const lower = spokenText.toLowerCase();
-
-    if (
-      lower.includes('appointment') ||
-      lower.includes('hospital') ||
-      lower.includes('doctor') ||
-      lower.includes('chennai') ||
-      lower.includes('book') ||
-      lower.includes('மருத்துவமனை') ||
-      lower.includes('अस्पताल')
-    ) {
-      setAppointmentQuery(spokenText);
-      setActiveScreen('appointments');
-      setVoiceState('idle');
-      return;
+  const loadBookings = useCallback(async () => {
+    setBookingsLoading(true);
+    setBookingsError('');
+    try {
+      const list = await fetchSessionBookings();
+      setBookings(list);
+    } catch (error) {
+      setBookingsError(error instanceof Error ? error.message : 'Unable to load appointments.');
+    } finally {
+      setBookingsLoading(false);
     }
+  }, []);
 
-    if (lower.includes('translat') || lower.includes('மொழி')) {
-      setActiveScreen('translation');
-      setVoiceState('idle');
-      return;
+  useEffect(() => {
+    if (appPhase === 'dashboard') {
+      void loadBookings();
     }
+  }, [appPhase, loadBookings]);
 
-    if (lower.includes('prescription') || lower.includes('scan') || lower.includes('சீட்டு')) {
-      setActiveScreen('prescription');
-      setVoiceState('idle');
-      return;
+  const grantVoiceAuthorization = useCallback(() => {
+    isVoiceAuthorizedRef.current = true;
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(VOICE_AUTH_STORAGE_KEY, 'true');
     }
+  }, []);
 
-    if (lower.includes('tablet') || lower.includes('medicine') || lower.includes('மருந்து')) {
-      setActiveScreen('reminders');
-      setVoiceState('idle');
-      return;
-    }
+  const navigateToScreen = useCallback(
+    (nextScreen: ScreenId) => {
+      if (nextScreen !== activeScreen) {
+        previousScreenRef.current = activeScreen;
+        setActiveScreen(nextScreen);
+      }
+    },
+    [activeScreen]
+  );
 
-    if (lower.includes('follow') || lower.includes('next') || lower.includes('eppo')) {
-      setActiveScreen('followups');
-      setVoiceState('idle');
-      return;
-    }
+  const handleGlobalCommand = useCallback(
+    (spokenText: string, onFallback?: (text: string) => void): boolean => {
+      const cmd = detectGlobalVoiceCommand(spokenText);
+      if (!cmd) return false;
 
-    const fallbackReplyByLang: Record<SupportedLanguage, string> = {
-      en: 'Try saying "Book appointment in Chennai" or choose a healthcare feature below.',
-      ta: '"சென்னையில் appointment பதிவு செய்" என்று சொல்லுங்கள் அல்லது கீழே உள்ள விருப்பத்தைத் தேர்ந்தெடுக்கவும்.',
-      hi: '"चेन्नई में अपॉइंटमेंट बुक करें" बोलें या नीचे दी गई सेवा चुनें।',
-    };
+      if (cmd.type === 'stop') {
+        stopVoiceCapture();
+        stopSpeaking();
+        isConversationActiveRef.current = false;
+        setIsConversationActive(false);
+        setVoiceState('idle');
+        return true;
+      }
 
-    const reply = fallbackReplyByLang[language];
-    setAssistantReply(reply);
-    setVoiceState('responding');
-    speakText(
-      reply,
-      language,
-      () => setVoiceState('responding'),
-      () => setVoiceState('idle')
-    );
-  };
+      if (cmd.type === 'go_home') {
+        navigateToScreen('home');
+        const homeMsg: Record<SupportedLanguage, string> = {
+          en: 'Back on the home dashboard. How can I help you?',
+          ta: 'முகப்புக்கு வந்துவிட்டோம். இன்று எப்படி உதவலாம்?',
+          hi: 'होम डैशबोर्ड पर वापस आ गए हैं। मैं आपकी क्या मदद कर सकता हूँ?',
+        };
+        speakAndListenRef.current(homeMsg[language], language, routeHomeIntentRef.current);
+        return true;
+      }
 
-  const runWithConsent = (action: () => void) => {
-    if (hasConsent) {
-      action();
-      return;
-    }
-    setPendingVoiceAction(() => action);
-    setShowConsentModal(true);
-  };
+      if (cmd.type === 'go_back') {
+        const prev = previousScreenRef.current || 'home';
+        navigateToScreen(prev);
+        if (prev === 'home') {
+          speakAndListenRef.current(
+            DASHBOARD_GREETING[language],
+            language,
+            routeHomeIntentRef.current
+          );
+        }
+        return true;
+      }
 
-  const triggerVoiceCapture = (
-    captureLang: SupportedLanguage,
-    onResult: (text: string) => void
-  ) => {
-    if (voiceState === 'listening') {
-      stopVoiceCapture();
-      setVoiceState('idle');
-      return;
-    }
+      if (cmd.type === 'change_language') {
+        if (cmd.language) {
+          setLanguage(cmd.language);
+          window.localStorage.setItem(LANGUAGE_STORAGE_KEY, cmd.language);
+          const switchedByLang: Record<SupportedLanguage, string> = {
+            ta: 'தமிழ் மொழி தேர்ந்தெடுக்கப்பட்டது. எப்படி உதவலாம்?',
+            en: 'Language switched to English. How can I help you?',
+            hi: 'हिंदी भाषा चुनी गई है। मैं आपकी क्या मदद कर सकता हूँ?',
+          };
+          speakAndListenRef.current(
+            switchedByLang[cmd.language],
+            cmd.language,
+            routeHomeIntentRef.current
+          );
+        } else {
+          setAppPhase('onboarding');
+        }
+        return true;
+      }
 
-    runWithConsent(() => {
+      if (cmd.type === 'repeat' && lastSpokenRef.current) {
+        const { text, lang, onNext } = lastSpokenRef.current;
+        speakText(
+          text,
+          lang,
+          () => setVoiceState('responding'),
+          () => {
+            setVoiceState('idle');
+            if (onNext && isVoiceAuthorizedRef.current && isConversationActiveRef.current) {
+              window.setTimeout(() => {
+                if (!isConversationActiveRef.current || !isVoiceAuthorizedRef.current) return;
+                setVoiceState('listening');
+                startVoiceCapture(
+                  lang,
+                  (nextText) => {
+                    setTranscript(nextText);
+                    if (!handleGlobalCommand(nextText, onNext)) {
+                      onNext(nextText);
+                    }
+                  },
+                  (err) => {
+                    setAssistantReply(err);
+                    setVoiceState('error');
+                  },
+                  () => setVoiceState((prev) => (prev === 'listening' ? 'idle' : prev)),
+                  {
+                    silenceTimeoutMs: 8000,
+                    onInterimTranscript: (interim) => setTranscript(interim),
+                    onTimeout: () => setVoiceState('idle'),
+                  }
+                );
+              }, 80);
+            }
+          },
+          {
+            onBlocked: () => setVoiceState('idle'),
+            onError: () => setVoiceState('idle'),
+          }
+        );
+        return true;
+      }
+
+      if (cmd.type === 'help') {
+        const helpByLang: Record<SupportedLanguage, string> = {
+          en: 'I can help you book a hospital appointment, translate between doctor and patient, explain prescriptions, check medication reminders, or check follow-up visits.',
+          ta: 'மருத்துவமனை பதிவு, மருத்துவர்-நோயாளி மொழிபெயர்ப்பு, மருந்து சீட்டு விளக்கம், மருந்து நினைவூட்டல் மற்றும் தொடர் சிகிச்சை ஆகியவற்றில் உதவ முடியும்.',
+          hi: 'मैं अस्पताल अपॉइंटमेंट बुक करने, डॉक्टर-मरीज़ अनुवाद, पर्चा समझाने, दवा रिमाइंडर और फॉलो-अप में मदद कर सकता हूँ।',
+        };
+        setAssistantReply(helpByLang[language]);
+        speakText(
+          helpByLang[language],
+          language,
+          () => setVoiceState('responding'),
+          () => {
+            setVoiceState('idle');
+            if (onFallback && isVoiceAuthorizedRef.current && isConversationActiveRef.current) {
+              window.setTimeout(() => {
+                if (!isConversationActiveRef.current || !isVoiceAuthorizedRef.current) return;
+                setVoiceState('listening');
+                startVoiceCapture(
+                  language,
+                  (nextText) => {
+                    setTranscript(nextText);
+                    if (!handleGlobalCommand(nextText, onFallback)) {
+                      onFallback(nextText);
+                    }
+                  },
+                  (err) => {
+                    setAssistantReply(err);
+                    setVoiceState('error');
+                  },
+                  () => setVoiceState((prev) => (prev === 'listening' ? 'idle' : prev)),
+                  {
+                    silenceTimeoutMs: 8000,
+                    onInterimTranscript: (interim) => setTranscript(interim),
+                    onTimeout: () => setVoiceState('idle'),
+                  }
+                );
+              }, 80);
+            }
+          },
+          {
+            onBlocked: () => setVoiceState('idle'),
+            onError: () => setVoiceState('idle'),
+          }
+        );
+        return true;
+      }
+
+      return false;
+    },
+    [language, navigateToScreen]
+  );
+
+  const triggerVoiceCapture = useCallback(
+    (captureLang: SupportedLanguage, onResult: (text: string) => void) => {
+      if (voiceState === 'listening') {
+        stopVoiceCapture();
+        setVoiceState('idle');
+        return;
+      }
+
+      grantVoiceAuthorization();
+      stopSpeaking();
+      isConversationActiveRef.current = true;
+      setIsConversationActive(true);
       setVoiceState('listening');
       startVoiceCapture(
         captureLang,
         (text) => {
-          onResult(text);
+          setTranscript(text);
+          if (!handleGlobalCommand(text, onResult)) {
+            onResult(text);
+          }
         },
         (errMessage) => {
           setAssistantReply(errMessage);
@@ -142,93 +328,280 @@ export function App() {
         },
         () => {
           setVoiceState((prev) => (prev === 'listening' ? 'idle' : prev));
+        },
+        {
+          silenceTimeoutMs: 8000,
+          onInterimTranscript: (interim) => setTranscript(interim),
+          onTimeout: () => setVoiceState('idle'),
         }
       );
-    });
-  };
+    },
+    [grantVoiceAuthorization, handleGlobalCommand, voiceState]
+  );
+
+  const speakAndListen = useCallback(
+    (
+      text: string,
+      speakLang: SupportedLanguage,
+      onNextTranscript?: (spokenText: string) => void
+    ) => {
+      stopVoiceCapture();
+      lastSpokenRef.current = { text, lang: speakLang, onNext: onNextTranscript };
+      setAssistantReply(text);
+      setVoiceState('responding');
+
+      speakText(
+        text,
+        speakLang,
+        () => setVoiceState('responding'),
+        () => {
+          setVoiceState('idle');
+          if (!onNextTranscript || !isConversationActiveRef.current || !isBrowserSpeechSupported()) {
+            return;
+          }
+
+          // Auto-start recognition only if user/browser already authorized mic
+          if (!isVoiceAuthorizedRef.current) {
+            return;
+          }
+
+          window.setTimeout(() => {
+            if (!isConversationActiveRef.current || !isVoiceAuthorizedRef.current) return;
+            setVoiceState('listening');
+            startVoiceCapture(
+              speakLang,
+              (nextText) => {
+                setTranscript(nextText);
+                if (!handleGlobalCommand(nextText, onNextTranscript)) {
+                  onNextTranscript(nextText);
+                }
+              },
+              (errMessage) => {
+                setAssistantReply(errMessage);
+                setVoiceState('error');
+              },
+              () => {
+                setVoiceState((prev) => (prev === 'listening' ? 'idle' : prev));
+              },
+              {
+                silenceTimeoutMs: 8000,
+                onInterimTranscript: (interim) => setTranscript(interim),
+                onTimeout: () => setVoiceState('idle'),
+              }
+            );
+          }, 80);
+        },
+        {
+          onBlocked: () => {
+            console.warn('[App] TTS autoplay blocked; waiting for user tap');
+            setVoiceState('idle');
+          },
+          onError: () => {
+            setVoiceState('idle');
+          },
+        }
+      );
+    },
+    [handleGlobalCommand]
+  );
+
+  const routeHomeIntent = useCallback(
+    (spokenText: string) => {
+      const t0 = performance.now();
+      setTranscript(spokenText);
+      setVoiceState('processing');
+      if (handleGlobalCommand(spokenText, routeHomeIntent)) {
+        console.info(`[App] Global command handled in ${Math.round(performance.now() - t0)}ms`);
+        return;
+      }
+
+      const target = detectNavigationIntent(spokenText);
+      if (target) {
+        console.info(
+          `[App] Intent "${target}" matched in ${Math.round(performance.now() - t0)}ms`
+        );
+        if (target === 'appointments') {
+          setAppointmentQuery(spokenText);
+        }
+        navigateToScreen(target);
+        setVoiceState('idle');
+        return;
+      }
+
+      const clarifyByLang: Record<SupportedLanguage, string> = {
+        en: "I didn't catch a specific service. You can say book an appointment, doctor translation, prescription scan, medication reminders, or follow-up.",
+        ta: 'புரியவில்லை. மருத்துவமனை பதிவு, மொழிபெயர்ப்பு, மருந்து சீட்டு, மருந்து நினைவூட்டல் அல்லது தொடர் சிகிச்சை என்று சொல்லுங்கள்.',
+        hi: 'स्पष्ट नहीं हुआ। कृपया अस्पताल बुकिंग, डॉक्टर अनुवाद, पर्चा स्कैन, दवा रिमाइंडर या फॉलो-अप बोलें।',
+      };
+      speakAndListen(clarifyByLang[language], language, routeHomeIntent);
+    },
+    [handleGlobalCommand, language, navigateToScreen, speakAndListen]
+  );
+
+  const pauseConversation = useCallback(() => {
+    stopVoiceCapture();
+    stopSpeaking();
+    isConversationActiveRef.current = false;
+    setIsConversationActive(false);
+    setVoiceState('idle');
+  }, []);
+
+  const stopConversation = useCallback(() => {
+    stopVoiceCapture();
+    stopSpeaking();
+    isConversationActiveRef.current = false;
+    setIsConversationActive(false);
+    setVoiceState('idle');
+    setTranscript('');
+  }, []);
+
+  const restartConversation = useCallback(() => {
+    grantVoiceAuthorization();
+    stopVoiceCapture();
+    stopSpeaking();
+    isConversationActiveRef.current = true;
+    setIsConversationActive(true);
+    setActiveScreen('home');
+    setTranscript('');
+    speakAndListen(DASHBOARD_GREETING[language], language, routeHomeIntent);
+  }, [grantVoiceAuthorization, language, routeHomeIntent, speakAndListen]);
+
+  useEffect(() => {
+    speakAndListenRef.current = speakAndListen;
+    routeHomeIntentRef.current = routeHomeIntent;
+  }, [routeHomeIntent, speakAndListen]);
+
+  useEffect(() => {
+    if (appPhase !== 'dashboard' || hasGreetedDashboardRef.current) return;
+    hasGreetedDashboardRef.current = true;
+    isConversationActiveRef.current = true;
+    setIsConversationActive(true);
+    console.info('[App] Initiating dashboard greeting for language:', language);
+    speakAndListen(DASHBOARD_GREETING[language], language, routeHomeIntent);
+  }, [appPhase, language, routeHomeIntent, speakAndListen]);
+
+  const handleLanguageChange = useCallback((nextLang: SupportedLanguage) => {
+    setLanguage(nextLang);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(LANGUAGE_STORAGE_KEY, nextLang);
+    }
+  }, []);
+
+  const handleSplashComplete = useCallback(() => {
+    setAppPhase(savedLanguage ? 'dashboard' : 'onboarding');
+  }, [savedLanguage]);
+
+  const handleOnboardingComplete = useCallback(
+    (selectedLang: SupportedLanguage) => {
+      grantVoiceAuthorization();
+      handleLanguageChange(selectedLang);
+      hasGreetedDashboardRef.current = false;
+      setAppPhase('dashboard');
+    },
+    [grantVoiceAuthorization, handleLanguageChange]
+  );
 
   return (
     <>
-      <AppShell
-        activeScreen={activeScreen}
-        language={language}
-        backendStatus={backendStatus}
-        onSelectScreen={setActiveScreen}
-        onSelectLanguage={setLanguage}
-      >
-        {activeScreen === 'home' && (
-          <HomeScreen
-            language={language}
-            voiceState={voiceState}
-            transcript={transcript}
-            assistantReply={assistantReply}
-            onSelectLanguage={setLanguage}
-            onMicClick={() => triggerVoiceCapture(language, routeHomeIntent)}
-            onTextSubmit={routeHomeIntent}
-            onNavigate={setActiveScreen}
-          />
-        )}
+      {appPhase === 'splash' && <WelcomeSplash onComplete={handleSplashComplete} />}
 
-        {activeScreen === 'appointments' && (
-          <AppointmentsScreen
-            language={language}
-            initialQuery={appointmentQuery}
-            voiceState={voiceState}
-            hasConsent={hasConsent}
-            onRequestMic={(cb) => triggerVoiceCapture(language, cb)}
-            onBookingConfirmed={setLatestBooking}
-          />
-        )}
-
-        {activeScreen === 'translation' && (
-          <TranslationScreen onRequestVoice={triggerVoiceCapture} />
-        )}
-
-        {activeScreen === 'prescription' && (
-          <PrescriptionScreen
-            language={language}
-            isVerified={isPrescriptionVerified}
-            onVerifySchedule={() => setIsPrescriptionVerified(true)}
-          />
-        )}
-
-        {activeScreen === 'reminders' && (
-          <RemindersScreen
-            language={language}
-            isVerified={isPrescriptionVerified}
-            onGoToPrescription={() => setActiveScreen('prescription')}
-            onRequestVoice={triggerVoiceCapture}
-          />
-        )}
-
-        {activeScreen === 'followups' && (
-          <FollowUpScreen
-            language={language}
-            latestBooking={latestBooking}
-            onRequestVoice={triggerVoiceCapture}
-          />
-        )}
-      </AppShell>
-
-      {showConsentModal && (
-        <ConsentBanner
-          title={copy.consentTitle}
-          body={copy.consentBody}
-          acceptLabel={copy.consentAccept}
-          declineLabel={copy.consentDecline}
-          onAccept={() => {
-            setHasConsent(true);
-            setShowConsentModal(false);
-            const action = pendingVoiceAction;
-            setPendingVoiceAction(null);
-            action?.();
-          }}
-          onDecline={() => {
-            setShowConsentModal(false);
-            setPendingVoiceAction(null);
-            setVoiceState('idle');
-          }}
+      {appPhase === 'onboarding' && (
+        <LanguageOnboarding
+          onGrantVoiceAuthorization={grantVoiceAuthorization}
+          onLanguageSelected={handleOnboardingComplete}
         />
+      )}
+
+      {appPhase === 'dashboard' && (
+        <AppShell
+          activeScreen={activeScreen}
+          language={language}
+          backendStatus={backendStatus}
+          onSelectScreen={(screen) => {
+            stopVoiceCapture();
+            stopSpeaking();
+            navigateToScreen(screen);
+          }}
+          onSelectLanguage={handleLanguageChange}
+        >
+          {activeScreen === 'home' && (
+            <HomeScreen
+              language={language}
+              voiceState={voiceState}
+              transcript={transcript}
+              assistantReply={assistantReply || WELCOME_COPY[language].greeting}
+              isConversationActive={isConversationActive}
+              bookings={bookings}
+              bookingsLoading={bookingsLoading}
+              bookingsError={bookingsError}
+              onMicClick={() => triggerVoiceCapture(language, routeHomeIntent)}
+              onPauseVoice={pauseConversation}
+              onStopVoice={stopConversation}
+              onRestartVoice={restartConversation}
+              onTextSubmit={(text) => {
+                grantVoiceAuthorization();
+                isConversationActiveRef.current = true;
+                setIsConversationActive(true);
+                routeHomeIntent(text);
+              }}
+              onViewBookings={() => navigateToScreen('followups')}
+            />
+          )}
+
+          {activeScreen === 'appointments' && (
+            <AppointmentsScreen
+              language={language}
+              initialQuery={appointmentQuery}
+              voiceState={voiceState}
+              isConversationActive={isConversationActive}
+              onRequestMic={(cb) => triggerVoiceCapture(language, cb)}
+              onSpeakAndListen={speakAndListen}
+              onPauseVoice={pauseConversation}
+              onStopVoice={stopConversation}
+              onBookingConfirmed={(newBooking) => {
+                setBookings((prev) => [newBooking, ...prev]);
+                void loadBookings();
+              }}
+              onReturnHome={() => navigateToScreen('home')}
+            />
+          )}
+
+          {activeScreen === 'translation' && (
+            <TranslationScreen
+              language={language}
+              onRequestVoice={triggerVoiceCapture}
+              onSpeakAndListen={speakAndListen}
+            />
+          )}
+
+          {activeScreen === 'prescription' && (
+            <PrescriptionScreen
+              language={language}
+              isVerified={isPrescriptionVerified}
+              onVerifySchedule={() => setIsPrescriptionVerified(true)}
+              onSpeakAndListen={speakAndListen}
+            />
+          )}
+
+          {activeScreen === 'reminders' && (
+            <RemindersScreen
+              language={language}
+              isVerified={isPrescriptionVerified}
+              onGoToPrescription={() => navigateToScreen('prescription')}
+              onRequestVoice={triggerVoiceCapture}
+              onSpeakAndListen={speakAndListen}
+            />
+          )}
+
+          {activeScreen === 'followups' && (
+            <FollowUpScreen
+              language={language}
+              latestBooking={bookings[0] || null}
+              onRequestVoice={triggerVoiceCapture}
+              onSpeakAndListen={speakAndListen}
+            />
+          )}
+        </AppShell>
       )}
     </>
   );

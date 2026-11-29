@@ -790,11 +790,38 @@ const AFFIRMATIVE_ASCII = [
   'enable',
   'book it',
   'go ahead',
+  'save',
 ];
-const AFFIRMATIVE_INDIC = ['சரி', 'ஆம்', 'ஆமா', 'हाँ', 'जी', 'कन्फर्म'];
+const AFFIRMATIVE_INDIC = [
+  'சரி',
+  'ஆம்',
+  'ஆமா',
+  'ஆமாம்',
+  'ஓகே',
+  'பதிவு செய்யுங்கள்',
+  'பதிவு செய்',
+  'சேமிக்கவும்',
+  'சேமி',
+  'உறுதி',
+  'हाँ',
+  'जी हाँ',
+  'जी',
+  'ठीक है',
+  'कन्फर्म',
+  'ओके',
+];
 
-const NEGATIVE_ASCII = ['no', 'nope', 'cancel', 'stop', 'skip', 'don\'t', 'do not', 'never', 'wait'];
-const NEGATIVE_INDIC = ['வேண்டாம்', 'இல்லை', 'நிறுத்து', 'नहीं', 'रुको', 'मत'];
+const NEGATIVE_ASCII = ['no', 'nope', 'cancel', 'stop', 'skip', "don't", 'do not', 'never', 'wait'];
+const NEGATIVE_INDIC = ['வேண்டாம்', 'இல்லை', 'நிறுத்து', 'ரத்து', 'नहीं', 'रुको', 'मत', 'रद्द'];
+
+function normalizeConfirmationText(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[.,!?;:'"()[\]{}]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function matchesWordBoundary(text: string, phrase: string): boolean {
   const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -802,7 +829,7 @@ function matchesWordBoundary(text: string, phrase: string): boolean {
 }
 
 export function isNegativeResponse(transcript: string): boolean {
-  const lower = transcript.trim().toLowerCase();
+  const lower = normalizeConfirmationText(transcript);
   if (!lower) return false;
   return (
     NEGATIVE_ASCII.some((token) => matchesWordBoundary(lower, token)) ||
@@ -811,7 +838,7 @@ export function isNegativeResponse(transcript: string): boolean {
 }
 
 export function isAffirmativeResponse(transcript: string): boolean {
-  const lower = transcript.trim().toLowerCase();
+  const lower = normalizeConfirmationText(transcript);
   if (!lower || isNegativeResponse(lower)) return false;
   return (
     AFFIRMATIVE_ASCII.some((token) => matchesWordBoundary(lower, token)) ||

@@ -20,8 +20,8 @@ interface VoiceOrbButtonProps {
   compact?: boolean;
 }
 
-const LEFT_WAVE_BARS = [0.28, 0.45, 0.72, 0.5, 0.95, 0.65, 0.85, 0.4, 0.6, 0.3];
-const RIGHT_WAVE_BARS = [0.3, 0.6, 0.4, 0.85, 0.65, 0.95, 0.5, 0.72, 0.45, 0.28];
+const LEFT_WAVE_BARS = [0.22, 0.36, 0.56, 0.42, 0.78, 0.52, 0.96, 0.68, 0.88, 0.48, 0.66, 0.34, 0.24];
+const RIGHT_WAVE_BARS = [0.24, 0.34, 0.66, 0.48, 0.88, 0.68, 0.96, 0.52, 0.78, 0.42, 0.56, 0.36, 0.22];
 
 export function VoiceOrbButton({
   voiceState,
@@ -59,18 +59,18 @@ export function VoiceOrbButton({
   return (
     <div className="flex w-full flex-col items-center gap-2.5 sm:gap-3">
       {/* Dual-sided Animated Waveforms + Glowing Gradient Mic Orb */}
-      <div className="flex items-center justify-center gap-4 sm:gap-7">
+      <div className="flex items-center justify-center gap-3 sm:gap-7">
         {/* Left Waveform */}
-        <div className="hidden h-10 items-center gap-1 sm:flex" aria-hidden="true">
+        <div className="flex h-12 items-center gap-1 sm:gap-1.5" aria-hidden="true">
           {LEFT_WAVE_BARS.map((height, idx) => (
             <span
               key={idx}
-              className={`w-1 rounded-full bg-gradient-to-t from-teal-400 to-cyan-500 transition-opacity ${
-                isAnimated ? 'animate-wave-bar opacity-95' : 'opacity-45'
-              }`}
+              className={`w-1 rounded-full bg-gradient-to-t from-indigo-400 via-cyan-400 to-teal-400 transition-opacity ${
+                idx < 3 || idx > 9 ? 'hidden sm:inline-block' : ''
+              } ${isAnimated ? 'animate-wave-bar opacity-95' : 'opacity-65'}`}
               style={{
-                height: `${Math.round(height * 34)}px`,
-                animationDelay: `${idx * 75}ms`,
+                height: `${Math.round(height * (compact ? 26 : 42))}px`,
+                animationDelay: `${idx * 70}ms`,
               }}
             />
           ))}
@@ -81,18 +81,18 @@ export function VoiceOrbButton({
           {isAnimated && (
             <span
               className={`absolute animate-ping rounded-full ${
-                compact ? 'h-20 w-20' : 'h-26 w-26'
+                compact ? 'h-20 w-20' : 'h-28 w-28 sm:h-32 sm:w-32'
               } ${isListening ? 'bg-teal-400/25' : 'bg-indigo-400/25'}`}
               aria-hidden="true"
             />
           )}
           <span
-            className={`absolute rounded-full border-2 transition-all ${
-              compact ? 'h-18 w-18' : 'h-24 w-24'
+            className={`absolute rounded-full border-4 transition-all ${
+              compact ? 'h-18 w-18' : 'h-26 w-26 sm:h-28 sm:w-28'
             } ${
               isListening
-                ? 'border-teal-300/80 shadow-[0_0_28px_rgba(20,184,166,0.45)]'
-                : 'border-white/90 shadow-[0_0_24px_rgba(99,102,241,0.25)]'
+                ? 'border-teal-200/90 shadow-[0_0_34px_rgba(20,184,166,0.5)]'
+                : 'border-white/90 shadow-[0_0_30px_rgba(99,102,241,0.3)]'
             }`}
             aria-hidden="true"
           />
@@ -102,8 +102,8 @@ export function VoiceOrbButton({
             onClick={onMicClick}
             aria-pressed={isListening}
             aria-label={statusLabel}
-            className={`relative z-10 flex items-center justify-center rounded-full border-2 border-white/85 shadow-[0_16px_36px_-8px_rgba(20,184,166,0.5)] transition-all focus:outline-none focus:ring-4 focus:ring-teal-400/40 ${
-              compact ? 'h-15 w-15' : 'h-20 w-20'
+            className={`relative z-10 flex items-center justify-center rounded-full border-2 border-white/90 shadow-[0_18px_40px_-8px_rgba(20,184,166,0.55)] transition-all focus:outline-none focus:ring-4 focus:ring-teal-400/40 ${
+              compact ? 'h-15 w-15' : 'h-22 w-22 sm:h-24 sm:w-24'
             } ${
               isListening
                 ? 'scale-105 bg-gradient-to-br from-emerald-400 via-teal-500 to-cyan-600 text-white'
@@ -118,30 +118,30 @@ export function VoiceOrbButton({
           >
             {isProcessing ? (
               <Loader2
-                className={`${compact ? 'h-7 w-7' : 'h-10 w-10'} animate-spin`}
+                className={`${compact ? 'h-7 w-7' : 'h-11 w-11'} animate-spin`}
                 aria-hidden="true"
               />
             ) : isResponding ? (
-              <Volume2 className={compact ? 'h-7 w-7' : 'h-10 w-10'} aria-hidden="true" />
+              <Volume2 className={compact ? 'h-7 w-7' : 'h-11 w-11'} aria-hidden="true" />
             ) : isError ? (
-              <MicOff className={compact ? 'h-7 w-7' : 'h-10 w-10'} aria-hidden="true" />
+              <MicOff className={compact ? 'h-7 w-7' : 'h-11 w-11'} aria-hidden="true" />
             ) : (
-              <Mic className={compact ? 'h-7 w-7' : 'h-10 w-10'} aria-hidden="true" />
+              <Mic className={compact ? 'h-7 w-7' : 'h-11 w-11'} aria-hidden="true" />
             )}
           </button>
         </div>
 
         {/* Right Waveform */}
-        <div className="hidden h-10 items-center gap-1 sm:flex" aria-hidden="true">
+        <div className="flex h-12 items-center gap-1 sm:gap-1.5" aria-hidden="true">
           {RIGHT_WAVE_BARS.map((height, idx) => (
             <span
               key={idx}
-              className={`w-1 rounded-full bg-gradient-to-t from-cyan-400 to-indigo-500 transition-opacity ${
-                isAnimated ? 'animate-wave-bar opacity-95' : 'opacity-45'
-              }`}
+              className={`w-1 rounded-full bg-gradient-to-t from-teal-400 via-cyan-400 to-indigo-500 transition-opacity ${
+                idx < 3 || idx > 9 ? 'hidden sm:inline-block' : ''
+              } ${isAnimated ? 'animate-wave-bar opacity-95' : 'opacity-65'}`}
               style={{
-                height: `${Math.round(height * 34)}px`,
-                animationDelay: `${idx * 75}ms`,
+                height: `${Math.round(height * (compact ? 26 : 42))}px`,
+                animationDelay: `${idx * 70}ms`,
               }}
             />
           ))}
@@ -187,7 +187,7 @@ export function VoiceOrbButton({
       )}
 
       {transcript && (
-        <div className="w-full max-w-lg rounded-2xl border border-teal-100 bg-white/85 px-4 py-2.5 text-center text-sm font-semibold text-teal-950 shadow-xs">
+        <div className="max-h-16 w-full max-w-lg overflow-y-auto rounded-2xl border border-teal-100 bg-white/85 px-4 py-2 text-center text-sm font-semibold text-teal-950 shadow-xs">
           “{transcript}”
         </div>
       )}

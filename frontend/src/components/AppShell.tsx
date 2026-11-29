@@ -48,10 +48,10 @@ export function AppShell({
       }`}
     >
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:justify-between lg:border-r lg:border-white/80 lg:bg-white/65 lg:p-5 lg:backdrop-blur-2xl">
-        <div>
-          <div className="mb-6 flex items-center gap-3 px-1">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-500 to-cyan-600 text-white shadow-md">
+      <aside className="hidden lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:justify-between lg:border-r lg:border-white/75 lg:bg-gradient-to-b lg:from-white/85 lg:via-[#f4f6ff]/80 lg:to-[#dff8f6]/85 lg:pt-6 lg:backdrop-blur-2xl">
+        <div className="px-5">
+          <div className="mb-7 flex items-center gap-3 px-1">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-400 via-teal-500 to-cyan-600 text-white shadow-[0_8px_20px_-6px_rgba(20,184,166,0.55)]">
               <HeartPulse className="h-6 w-6" aria-hidden="true" />
             </div>
             <div>
@@ -71,10 +71,10 @@ export function AppShell({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectScreen(item.id)}
-                  className={`flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left text-sm font-semibold transition ${
+                  className={`flex w-full items-center gap-3 rounded-full px-4 py-3 text-left text-sm font-semibold transition ${
                     isActive
-                      ? 'bg-gradient-to-r from-teal-500 via-cyan-500 to-indigo-500 text-white shadow-[0_10px_24px_-8px_rgba(20,184,166,0.55)]'
-                      : 'text-slate-700 hover:bg-white/80'
+                      ? 'bg-gradient-to-r from-teal-400 via-cyan-500 to-indigo-500 text-white shadow-[0_12px_26px_-8px_rgba(20,184,166,0.55)]'
+                      : 'text-slate-700 hover:bg-white/75'
                   }`}
                 >
                   <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
@@ -86,14 +86,13 @@ export function AppShell({
         </div>
 
         {/* Bottom Sidebar 3D Hospital Illustration */}
-        <div className="pt-4">
-          <div className="relative overflow-hidden rounded-3xl border border-white/85 bg-gradient-to-b from-[#eefbf9] via-[#e2f5fb] to-[#cff0f4] px-3 py-3.5 shadow-[0_14px_30px_-14px_rgba(13,148,136,0.28)]">
-            <svg
-              viewBox="0 0 240 130"
-              className="h-30 w-full drop-shadow-sm"
-              role="img"
-              aria-label="3D hospital care illustration"
-            >
+        <div className="relative mt-4 overflow-hidden pt-2">
+          <svg
+            viewBox="0 0 240 130"
+            className="h-32 w-full drop-shadow-sm"
+            role="img"
+            aria-label="3D hospital care illustration"
+          >
               <defs>
                 <linearGradient id="hospGround" x1="0" y1="0" x2="1" y2="1">
                   <stop offset="0%" stopColor="#99f6e4" stopOpacity="0.65" />
@@ -144,13 +143,12 @@ export function AppShell({
               <circle cx="208" cy="80" r="11" fill="#34d399" fillOpacity="0.85" />
               <circle cx="213" cy="84" r="7" fill="#10b981" fillOpacity="0.75" />
             </svg>
-          </div>
         </div>
       </aside>
 
       {/* Main Content Area */}
       <div
-        className={`flex min-w-0 flex-1 flex-col pb-24 lg:pb-4 ${
+        className={`relative flex min-w-0 flex-1 flex-col pb-[calc(5.25rem+env(safe-area-inset-bottom))] lg:pb-3 ${
           isHome ? 'lg:h-dvh lg:overflow-hidden' : ''
         }`}
       >
@@ -200,8 +198,8 @@ export function AppShell({
         </header>
 
         <main
-          className={`mx-auto w-full max-w-5xl flex-1 px-4 py-4 sm:px-6 lg:px-8 ${
-            isHome ? 'lg:flex lg:min-h-0 lg:flex-col lg:justify-between lg:py-2.5' : 'lg:py-4'
+          className={`mx-auto w-full max-w-6xl flex-1 px-4 py-3 sm:px-6 lg:px-10 ${
+            isHome ? 'lg:flex lg:min-h-0 lg:flex-col lg:justify-between lg:py-2' : 'lg:py-3'
           }`}
         >
           {children}
@@ -211,7 +209,7 @@ export function AppShell({
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-white/85 bg-white/90 px-1 py-1.5 backdrop-blur-xl lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-white/85 bg-white/90 px-1 pb-[calc(0.375rem+env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-xl lg:hidden"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = SCREEN_ICONS[item.id];

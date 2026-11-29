@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Mic, Pill, ShieldAlert, SkipForward, Sparkles, Volume2 } from 'lucide-react';
+import { Check, Pill, ShieldAlert, SkipForward, Sparkles, Volume2 } from 'lucide-react';
+import { VoiceWaveIndicator } from '../components/VoiceWaveIndicator';
 import { SAMPLE_PRESCRIPTION_MEDICINES } from '../data/prototypeClinicalData';
 import { isAffirmativeResponse } from '../modules/speech/voiceEngine';
 import type { PrescriptionMedicine } from '../services/api';
-import { SCREEN_COPY, type SupportedLanguage } from '../types/language';
+import { SCREEN_COPY, type SupportedLanguage, type VoiceState } from '../types/language';
 
 interface RemindersScreenProps {
   language: SupportedLanguage;
+  voiceState?: VoiceState;
   isVerified: boolean;
   savedReminders?: PrescriptionMedicine[];
   onGoToPrescription: () => void;
@@ -28,40 +30,48 @@ function getCurrentLocalPeriod(): SchedulePeriod {
   return 'night';
 }
 
-function detectSchedulePeriod(timing: string, frequency?: string | null): SchedulePeriod {
+function detectSchedulePeriods(timing: string, frequency?: string | null): SchedulePeriod[] {
   const combined = `${timing} ${frequency || ''}`.toLowerCase();
+  const periods: SchedulePeriod[] = [];
+
+  if (
+    combined.includes('morning') ||
+    combined.includes('breakfast') ||
+    combined.includes('காலை') ||
+    combined.includes('सुबह') ||
+    /\b(6|7|8|9|10|11)(?::\d{2})?\s*am\b/i.test(combined) ||
+    /twice daily|three times|thrice|bd\b|tds\b/i.test(combined)
+  ) {
+    periods.push('morning');
+  }
+
+  if (
+    combined.includes('afternoon') ||
+    combined.includes('noon') ||
+    combined.includes('lunch') ||
+    combined.includes('மதியம்') ||
+    combined.includes('दोपहर') ||
+    /\b(12|1|2|3|4)(?::\d{2})?\s*pm\b/i.test(combined) ||
+    /three times|thrice|tds\b/i.test(combined)
+  ) {
+    periods.push('afternoon');
+  }
+
   if (
     combined.includes('night') ||
     combined.includes('evening') ||
     combined.includes('dinner') ||
     combined.includes('bed') ||
-    (combined.includes('pm') &&
-      !combined.includes('12:') &&
-      !combined.includes('1:') &&
-      !combined.includes('2:') &&
-      !combined.includes('3:') &&
-      !combined.includes('4:')) ||
     combined.includes('இரவு') ||
     combined.includes('மாலை') ||
-    combined.includes('रात')
+    combined.includes('रात') ||
+    /\b(5|6|7|8|9|10|11)(?::\d{2})?\s*pm\b/i.test(combined) ||
+    /twice daily|three times|thrice|bd\b|tds\b/i.test(combined)
   ) {
-    return 'night';
+    periods.push('night');
   }
-  if (
-    combined.includes('afternoon') ||
-    combined.includes('noon') ||
-    combined.includes('lunch') ||
-    combined.includes('12:') ||
-    combined.includes('1:') ||
-    combined.includes('2:') ||
-    combined.includes('3:') ||
-    combined.includes('4:') ||
-    combined.includes('மதியம்') ||
-    combined.includes('दोपहर')
-  ) {
-    return 'afternoon';
-  }
-  return 'morning';
+
+  return periods.length > 0 ? periods : ['morning'];
 }
 
 function SchedulePeriodBadge({
@@ -194,6 +204,7 @@ const UI_COPY: Record<
 
 export function RemindersScreen({
   language,
+  voiceState = 'idle',
   isVerified,
   savedReminders = [],
   onGoToPrescription,
@@ -222,7 +233,7 @@ export function RemindersScreen({
         frequency: med.frequency,
         duration: med.duration,
         mealInstruction: med.mealInstruction,
-        period: detectSchedulePeriod(med.timing, med.frequency),
+        periods: detectSchedulePeriods(med.timing, med.frequency),
       }));
     }
     return SAMPLE_PRESCRIPTION_MEDICINES.map((med) => ({
@@ -233,7 +244,7 @@ export function RemindersScreen({
       frequency: null as string | null,
       duration: null as string | null,
       mealInstruction: med.mealInstruction,
-      period: detectSchedulePeriod(med.timing, null),
+      periods: detectSchedulePeriods(med.timing, null),
     }));
   }, [savedReminders]);
 
@@ -269,7 +280,7 @@ export function RemindersScreen({
         lower.includes('खाई क्या');
 
       const targetPeriod = requestedPeriod || currentPeriod;
-      const periodMeds = activeMedicines.filter((m) => m.period === targetPeriod);
+      const periodMeds = activeMedicines.filter((m) => m.periods.includes(targetPeriod));
       const pendingMeds = periodMeds.filter((m) => (statuses[m.id] || 'pending') === 'pending');
 
       if (isStatusQuestion) {
@@ -376,9 +387,9 @@ export function RemindersScreen({
   }, [language, onSpeakAndListen]);
 
   return (
-    <div className="animate-page-in space-y-5">
-      <div className="glass-panel rounded-3xl p-5 sm:p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+    <div className="animate-page-in space-y-4">
+      <div className="glass-panel rounded-3xl p-4 sm:p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
           <div>
             <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
               {screenCopy.remindersTitle}
@@ -397,8 +408,8 @@ export function RemindersScreen({
         </div>
 
         {!isVerified && savedReminders.length === 0 && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 p-4">
-            <div className="flex items-center gap-2.5 text-sm text-amber-950">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 p-3.5">
+            <div className="flex items-center gap-2.5 text-xs font-medium text-amber-950 sm:text-sm">
               <ShieldAlert className="h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
               <span>{ui.verifyBanner}</span>
             </div>
@@ -412,101 +423,102 @@ export function RemindersScreen({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => onRequestVoice(language, (q) => handleQueryRef.current(q))}
-            className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-teal-600 to-cyan-600 px-4 py-3 text-sm font-bold text-white shadow-sm hover:opacity-95"
-          >
-            <Mic className="h-4 w-4" aria-hidden="true" />
-            <span>{ui.askByVoice}</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <VoiceWaveIndicator
+            language={language}
+            voiceState={voiceState}
+            buttonLabel={ui.askByVoice}
+            onMicClick={() => onRequestVoice(language, (q) => handleQueryRef.current(q))}
+          />
           <button
             type="button"
             onClick={() => answerMedicationQuery('now')}
-            className="rounded-2xl border border-teal-200 bg-white px-4 py-3 text-xs font-semibold text-teal-800 hover:bg-teal-50"
+            className="rounded-full border border-teal-200 bg-white/85 px-4 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-50"
           >
             {ui.samplePromptBtn}
           </button>
         </div>
 
         {voiceAnswer && (
-          <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-teal-200 bg-teal-50/80 p-3.5 text-sm font-medium text-teal-950">
+          <div className="mt-3 flex max-h-24 items-start gap-2.5 overflow-y-auto rounded-2xl border border-teal-200 bg-teal-50/80 p-3 text-xs font-medium text-teal-950 sm:text-sm">
             <Volume2 className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
             <span>{voiceAnswer}</span>
           </div>
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
         {activeMedicines.map((med, idx) => {
           const status = statuses[med.id] || 'pending';
           const isHighlighted = highlightedIds.includes(med.id);
           return (
             <div
               key={med.id}
-              className={`glass-card rounded-2xl p-4 transition ${
-                isHighlighted ? 'ring-2 ring-teal-500 shadow-[0_12px_28px_-10px_rgba(13,148,136,0.35)]' : ''
+              className={`glass-card flex flex-col justify-between gap-3 rounded-2xl p-4 transition ${
+                isHighlighted
+                  ? 'ring-2 ring-teal-500 shadow-[0_12px_28px_-10px_rgba(13,148,136,0.35)]'
+                  : ''
               }`}
             >
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                <div className="flex items-start gap-3">
-                  <div
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
-                      idx % 2 === 1 ? 'bg-rose-50 text-rose-600' : 'bg-teal-50 text-teal-700'
-                    }`}
-                  >
-                    <Pill className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="font-bold text-slate-900">{med.name}</p>
-                      {isHighlighted && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-800">
-                          <Sparkles className="h-3 w-3" aria-hidden="true" />
-                          <span>{ui.dueNowBadge}</span>
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs font-medium text-slate-600">
-                      {med.dosage} · {med.timing}
-                      {med.duration ? ` · ${med.duration}` : ''}
-                    </p>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      <SchedulePeriodBadge period={med.period} language={language} />
-                      <span className="inline-block rounded-full bg-cyan-100 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-900">
-                        {localizeMeal(med.mealInstruction, language)}
+              <div className="flex items-start gap-3">
+                <div
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
+                    idx % 2 === 1 ? 'bg-rose-50 text-rose-600' : 'bg-teal-50 text-teal-700'
+                  }`}
+                >
+                  <Pill className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-base font-bold text-slate-900">{med.name}</p>
+                    {isHighlighted && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-800">
+                        <Sparkles className="h-3 w-3" aria-hidden="true" />
+                        <span>{ui.dueNowBadge}</span>
                       </span>
-                    </div>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs font-medium text-slate-600">
+                    {med.dosage} · {med.timing}
+                    {med.duration ? ` · ${med.duration}` : ''}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {med.periods.map((period) => (
+                      <SchedulePeriodBadge key={period} period={period} language={language} />
+                    ))}
+                    <span className="inline-block rounded-full bg-cyan-100 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-900">
+                      {localizeMeal(med.mealInstruction, language)}
+                    </span>
                   </div>
                 </div>
+              </div>
 
-                <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleStatusChange(med.id, 'taken')}
-                    className={`inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                      status === 'taken'
-                        ? 'bg-emerald-600 text-white'
-                        : 'border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50'
-                    }`}
-                  >
-                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{screenCopy.takenBtn}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleStatusChange(med.id, 'skipped')}
-                    className={`inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-                      status === 'skipped'
-                        ? 'bg-slate-700 text-white'
-                        : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{screenCopy.skipBtn}</span>
-                  </button>
-                </div>
+              {/* Separate Bottom Action Row */}
+              <div className="grid grid-cols-2 gap-2.5 border-t border-slate-100/90 pt-3">
+                <button
+                  type="button"
+                  onClick={() => handleStatusChange(med.id, 'taken')}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                    status === 'taken'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-50'
+                  }`}
+                >
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{screenCopy.takenBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStatusChange(med.id, 'skipped')}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                    status === 'skipped'
+                      ? 'bg-slate-700 text-white shadow-xs'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{screenCopy.skipBtn}</span>
+                </button>
               </div>
             </div>
           );

@@ -88,7 +88,7 @@ const UI_COPY: Record<
       'Translation service is not configured on the server (SARVAM_API_KEY missing).',
     genericError: 'Unable to translate right now. Please retry.',
     disclosure:
-      'Non-English speech is translated via Sarvam AI. Machine translation is not clinically verified—please confirm important medical instructions.',
+      'Automated translation is not clinically verified—please confirm important medical instructions.',
     greeting:
       'Doctor-patient translation is ready. Tap Patient Speak or Doctor Speak to begin.',
   },
@@ -112,7 +112,7 @@ const UI_COPY: Record<
       'சர்வரில் மொழிபெயர்ப்பு சேவை அமைக்கப்படவில்லை (SARVAM_API_KEY இல்லை).',
     genericError: 'இப்போது மொழிபெயர்க்க முடியவில்லை. மீண்டும் முயற்சிக்கவும்.',
     disclosure:
-      'தமிழ்-ஆங்கிலம் மொழிபெயர்ப்பு Sarvam AI மூலம் செய்யப்படுகிறது. முக்கிய மருத்துவ வழிமுறைகளை உறுதிப்படுத்தவும்.',
+      'தானியங்கி மொழிபெயர்ப்பு மருத்துவ ரீதியாக சரிபார்க்கப்படவில்லை—முக்கிய மருத்துவ வழிமுறைகளை உறுதிப்படுத்தவும்.',
     greeting:
       'மருத்துவர்-நோயாளி மொழிபெயர்ப்பு தயார். பேச நோயாளி அல்லது மருத்துவர் பொத்தானை அழுத்தவும்.',
   },
@@ -136,7 +136,7 @@ const UI_COPY: Record<
       'सर्वर पर अनुवाद सेवा कॉन्फ़िगर नहीं है (SARVAM_API_KEY उपलब्ध नहीं है)।',
     genericError: 'अभी अनुवाद नहीं हो सका। कृपया पुनः प्रयास करें।',
     disclosure:
-      'गैर-अंग्रेज़ी संवाद Sarvam AI द्वारा अनूदित होता है। महत्वपूर्ण चिकित्सीय निर्देशों की पुष्टि अवश्य करें।',
+      'स्वचालित अनुवाद चिकित्सकीय रूप से सत्यापित नहीं है—महत्वपूर्ण चिकित्सीय निर्देशों की पुष्टि अवश्य करें।',
     greeting:
       'डॉक्टर-मरीज़ अनुवाद तैयार है। शुरू करने के लिए मरीज़ बोलें या डॉक्टर बोलें दबाएं।',
   },
@@ -263,9 +263,9 @@ export function TranslationScreen({
   };
 
   return (
-    <div className="animate-page-in space-y-5">
-      <div className="glass-panel rounded-3xl p-5 sm:p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+    <div className="animate-page-in space-y-3.5">
+      <div className="glass-panel rounded-3xl p-4 sm:p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
               {screenCopy.translationTitle}
@@ -425,7 +425,7 @@ export function TranslationScreen({
           <p className="mt-1 max-w-md text-xs text-slate-600 sm:text-sm">{copy.emptyBody}</p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="max-h-[42vh] space-y-2.5 overflow-y-auto pr-1">
           {turns.map((turn) => (
             <div key={turn.id} className="glass-card rounded-2xl p-4">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

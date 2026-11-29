@@ -29,6 +29,7 @@ import type { ScreenId } from './types/navigation';
 const LANGUAGE_STORAGE_KEY = 'nalam_preferred_language';
 const VOICE_AUTH_STORAGE_KEY = 'nalam_voice_authorized';
 const REMINDERS_STORAGE_KEY = 'nalam_saved_reminders';
+const ARCHIVED_REMINDERS_STORAGE_KEY = 'nalam_archived_reminders';
 
 function getSavedReminders(): PrescriptionMedicine[] {
   if (typeof window === 'undefined') return [];
@@ -78,40 +79,57 @@ export function App() {
   const [bookings, setBookings] = useState<AppointmentRecord[]>([]);
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [bookingsError, setBookingsError] = useState('');
-  const [isPrescriptionVerified, setIsPrescriptionVerified] = useState(false);
+  const [isPrescriptionVerified, setIsPrescriptionVerified] = useState(
+    () => getSavedReminders().length > 0
+  );
   const [savedReminders, setSavedReminders] = useState<PrescriptionMedicine[]>(() =>
     getSavedReminders()
   );
 
   const handleSaveVerifiedReminders = useCallback(
     (medicines: PrescriptionMedicine[]): { addedCount: number; totalCount: number } => {
-      setIsPrescriptionVerified(true);
-      let addedCount = 0;
-      let totalCount = 0;
-      setSavedReminders((prev) => {
-        const existingKeys = new Set(
-          prev.map((m) =>
-            `${m.name.trim().toLowerCase()}|${(m.strength || '').trim().toLowerCase()}|${m.timing.trim().toLowerCase()}`
-          )
-        );
-        const next = [...prev];
-        for (const med of medicines) {
-          const key = `${med.name.trim().toLowerCase()}|${(med.strength || '').trim().toLowerCase()}|${med.timing.trim().toLowerCase()}`;
-          if (!existingKeys.has(key)) {
-            existingKeys.add(key);
-            next.push(med);
-            addedCount += 1;
-          }
+      if (medicines.length === 0) {
+        return { addedCount: 0, totalCount: savedReminders.length };
+      }
+
+      // Deduplicate the new verified prescription schedule
+      const seenKeys = new Set<string>();
+      const nextSchedule: PrescriptionMedicine[] = [];
+      for (const med of medicines) {
+        const key = `${med.name.trim().toLowerCase()}|${(med.strength || '').trim().toLowerCase()}|${med.timing.trim().toLowerCase()}`;
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          nextSchedule.push(med);
         }
-        totalCount = next.length;
+      }
+
+      try {
         if (typeof window !== 'undefined') {
-          window.localStorage.setItem(REMINDERS_STORAGE_KEY, JSON.stringify(next));
+          const prevRaw = window.localStorage.getItem(REMINDERS_STORAGE_KEY);
+          const prevList = prevRaw ? (JSON.parse(prevRaw) as PrescriptionMedicine[]) : [];
+          if (Array.isArray(prevList) && prevList.length > 0) {
+            const rawArchive = window.localStorage.getItem(ARCHIVED_REMINDERS_STORAGE_KEY);
+            const existingArchive = rawArchive ? (JSON.parse(rawArchive) as unknown[]) : [];
+            const nextArchive = [
+              { archivedAt: new Date().toISOString(), medicines: prevList },
+              ...(Array.isArray(existingArchive) ? existingArchive.slice(0, 9) : []),
+            ];
+            window.localStorage.setItem(
+              ARCHIVED_REMINDERS_STORAGE_KEY,
+              JSON.stringify(nextArchive)
+            );
+          }
+          window.localStorage.setItem(REMINDERS_STORAGE_KEY, JSON.stringify(nextSchedule));
         }
-        return next;
-      });
-      return { addedCount, totalCount };
+        setIsPrescriptionVerified(true);
+        setSavedReminders(nextSchedule);
+        return { addedCount: nextSchedule.length, totalCount: nextSchedule.length };
+      } catch {
+        // Preserve previous active schedule if saving fails
+        return { addedCount: 0, totalCount: savedReminders.length };
+      }
     },
-    []
+    [savedReminders.length]
   );
 
   const hasGreetedDashboardRef = useRef(false);
@@ -607,7 +625,12 @@ export function App() {
               onPauseVoice={pauseConversation}
               onStopVoice={stopConversation}
               onBookingConfirmed={(newBooking) => {
-                setBookings((prev) => [newBooking, ...prev]);
+                setBookings((prev) => {
+                  const deduped = prev.filter(
+                    (b) => b.bookingReference !== newBooking.bookingReference
+                  );
+                  return [newBooking, ...deduped];
+                });
                 void loadBookings();
               }}
               onReturnHome={() => navigateToScreen('home')}
@@ -625,7 +648,9 @@ export function App() {
           {activeScreen === 'prescription' && (
             <PrescriptionScreen
               language={language}
+              voiceState={voiceState}
               isVerified={isPrescriptionVerified}
+              hasActiveSchedule={savedReminders.length > 0}
               onVerifySchedule={() => setIsPrescriptionVerified(true)}
               onSaveToReminders={handleSaveVerifiedReminders}
               onRequestMic={(cb) => triggerVoiceCapture(language, cb)}
@@ -636,6 +661,7 @@ export function App() {
           {activeScreen === 'reminders' && (
             <RemindersScreen
               language={language}
+              voiceState={voiceState}
               isVerified={isPrescriptionVerified}
               savedReminders={savedReminders}
               onGoToPrescription={() => navigateToScreen('prescription')}
@@ -647,7 +673,9 @@ export function App() {
           {activeScreen === 'followups' && (
             <FollowUpScreen
               language={language}
-              latestBooking={bookings[0] || null}
+              voiceState={voiceState}
+              bookings={bookings}
+              onGoToAppointments={() => navigateToScreen('appointments')}
               onRequestVoice={triggerVoiceCapture}
               onSpeakAndListen={speakAndListen}
             />

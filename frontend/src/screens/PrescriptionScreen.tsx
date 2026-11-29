@@ -21,16 +21,19 @@ import {
   stopSpeaking,
   stopVoiceCapture,
 } from '../modules/speech/voiceEngine';
+import { VoiceWaveIndicator } from '../components/VoiceWaveIndicator';
 import {
   analyzePrescriptionImage,
   PrescriptionApiError,
   type PrescriptionMedicine,
 } from '../services/api';
-import { SCREEN_COPY, type SupportedLanguage } from '../types/language';
+import { SCREEN_COPY, type SupportedLanguage, type VoiceState } from '../types/language';
 
 interface PrescriptionScreenProps {
   language: SupportedLanguage;
+  voiceState?: VoiceState;
   isVerified: boolean;
+  hasActiveSchedule?: boolean;
   onVerifySchedule: () => void;
   onSaveToReminders?: (medicines: PrescriptionMedicine[]) => {
     addedCount: number;
@@ -51,6 +54,7 @@ type VoiceDialogStage =
   | 'explaining'
   | 'ask_verify'
   | 'ask_save_reminders'
+  | 'ask_replace_confirm'
   | 'done';
 
 const AI_CONSENT_STORAGE_KEY = 'nalam_rx_ai_consent';
@@ -158,10 +162,110 @@ function localizeMeal(
   return map[meal][language];
 }
 
-function isEligibleForRecurringReminder(med: PrescriptionMedicine): boolean {
-  if (!med.name.trim() || med.name === 'Unreadable medicine') return false;
-  if (!med.dosage?.trim() || med.mealInstruction === 'Uncertain' || med.uncertainFields.length > 0) {
-    return false;
+function localizeDosage(dosage: string | null, language: SupportedLanguage): string | null {
+  if (!dosage || !dosage.trim()) return null;
+  if (language === 'en') return dosage;
+  const unitMap: Array<[RegExp, string, string]> = [
+    [/\btablets?\b/gi, 'மாத்திரை', 'गोली'],
+    [/\bcapsules?\b/gi, 'கேப்சூல்', 'कैप्सूल'],
+    [/\bdrops?\b/gi, 'சொட்டு', 'बूंद'],
+    [/\b(?:tea)?spoons?\b|\btsp\b|\btbsp\b/gi, 'கரண்டி', 'चम्मच'],
+    [/\bpuffs?\b/gi, 'பஃப்', 'पफ'],
+    [/\bsachets?\b/gi, 'பாக்கெட்', 'सैशे'],
+    [/\bapply\b/gi, 'தடவவும்', 'लगाएं'],
+    [/\bas directed\b|\bas advised\b/gi, 'மருத்துவர் ஆலோசனைப்படி', 'डॉक्टर की सलाह के अनुसार'],
+  ];
+  let out = dosage;
+  for (const [pattern, ta, hi] of unitMap) {
+    out = out.replace(pattern, language === 'ta' ? ta : hi);
+  }
+  return out;
+}
+
+function localizeFrequency(frequency: string | null, language: SupportedLanguage): string | null {
+  if (!frequency || !frequency.trim()) return null;
+  if (language === 'en') return frequency;
+  const lower = frequency.trim().toLowerCase();
+  const pairs: Array<[RegExp, string, string]> = [
+    [/once\s*(a\s*day|daily)|1\s*time\s*daily|\bod\b/i, 'தினமும் ஒரு முறை', 'दिन में एक बार'],
+    [/twice\s*(a\s*day|daily)|2\s*times\s*daily|\bbd\b/i, 'தினமும் இரண்டு முறை', 'दिन में दो बार'],
+    [/three\s*times\s*(a\s*day|daily)|thrice\s*daily|\btds\b/i, 'தினமும் மூன்று முறை', 'दिन में तीन बार'],
+    [/four\s*times\s*(a\s*day|daily)|\bqid\b/i, 'தினமும் நான்கு முறை', 'दिन में चार बार'],
+    [/every\s*(\d+)\s*hours?/i, 'ஒவ்வொரு $1 மணி நேரத்திற்கும்', 'हर $1 घंटे में'],
+    [/as\s*needed|\bsos\b/i, 'தேவைப்படும்போது', 'आवश्यकता पड़ने पर'],
+  ];
+  for (const [pattern, ta, hi] of pairs) {
+    if (pattern.test(lower)) {
+      return lower.replace(pattern, language === 'ta' ? ta : hi);
+    }
+  }
+  return frequency;
+}
+
+function localizeTimingText(timing: string, language: SupportedLanguage): string {
+  if (!timing.trim() || language === 'en') return timing;
+  if (timing.trim().toLowerCase() === 'as advised') {
+    return language === 'ta' ? 'மருத்துவர் ஆலோசனைப்படி' : 'डॉक्टर की सलाह के अनुसार';
+  }
+  let out = timing;
+  const replacements: Array<[RegExp, string, string]> = [
+    [/\bmorning\b/gi, 'காலை', 'सुबह'],
+    [/\bafternoon\b/gi, 'மதியம்', 'दोपहर'],
+    [/\bevening\b/gi, 'மாலை', 'शाम'],
+    [/\bnight\b|\bbedtime\b/gi, 'இரவு', 'रात'],
+    [/\band\b/gi, 'மற்றும்', 'और'],
+  ];
+  for (const [pattern, ta, hi] of replacements) {
+    out = out.replace(pattern, language === 'ta' ? ta : hi);
+  }
+  return out;
+}
+
+function localizeDuration(duration: string | null, language: SupportedLanguage): string | null {
+  if (!duration || !duration.trim()) return null;
+  if (language === 'en') return duration;
+  const dayMatch = duration.match(/(\d+)\s*days?/i);
+  if (dayMatch) {
+    const n = dayMatch[1];
+    return language === 'ta' ? `${n} ${n === '1' ? 'நாள்' : 'நாட்கள்'}` : `${n} दिन`;
+  }
+  const weekMatch = duration.match(/(\d+)\s*weeks?/i);
+  if (weekMatch) {
+    const n = weekMatch[1];
+    return language === 'ta' ? `${n} ${n === '1' ? 'வாரம்' : 'வாரங்கள்'}` : `${n} सप्ताह`;
+  }
+  const monthMatch = duration.match(/(\d+)\s*months?/i);
+  if (monthMatch) {
+    const n = monthMatch[1];
+    return language === 'ta' ? `${n} ${n === '1' ? 'மாதம்' : 'மாதங்கள்'}` : `${n} महीने`;
+  }
+  return duration;
+}
+
+function localizeUncertainField(field: string, language: SupportedLanguage): string {
+  const map: Record<string, Record<SupportedLanguage, string>> = {
+    name: { en: 'Name', ta: 'பெயர்', hi: 'नाम' },
+    brand: { en: 'Brand', ta: 'பிராண்ட்', hi: 'ब्रांड' },
+    strength: { en: 'Strength', ta: 'அளவுத்திறன்', hi: 'शक्ति' },
+    dosage: { en: 'Dosage', ta: 'மருந்தளவு', hi: 'खुराक' },
+    frequency: { en: 'Frequency', ta: 'எத்தனை முறை', hi: 'आवृत्ति' },
+    timing: { en: 'Timing', ta: 'நேரம்', hi: 'समय' },
+    duration: { en: 'Duration', ta: 'கால அளவு', hi: 'अवधि' },
+    mealInstruction: { en: 'Food instruction', ta: 'உணவு நேரம்', hi: 'भोजन निर्देश' },
+  };
+  return map[field]?.[language] || field;
+}
+
+function getReminderExclusionReason(
+  med: PrescriptionMedicine,
+  language: SupportedLanguage
+): string | null {
+  if (!med.name.trim() || med.name === 'Unreadable medicine') {
+    return language === 'ta'
+      ? 'மருந்து பெயர் தெளிவாக இல்லை'
+      : language === 'hi'
+        ? 'दवा का नाम स्पष्ट नहीं है'
+        : 'Medicine name unreadable';
   }
   const combined = `${med.frequency || ''} ${med.duration || ''} ${med.prescriptionNotes || ''} ${med.timing || ''}`.toLowerCase();
   if (
@@ -169,9 +273,24 @@ function isEligibleForRecurringReminder(med: PrescriptionMedicine): boolean {
       combined
     )
   ) {
-    return false;
+    return language === 'ta'
+      ? 'ஒருமுறை சிகிச்சை / காலாவதி (நினைவூட்டலில் சேர்க்கப்படாது)'
+      : language === 'hi'
+        ? 'एक-बार का उपचार / समाप्त (रिमाइंडर में नहीं जुड़ेगा)'
+        : 'One-time procedure or expired (excluded from recurring reminders)';
   }
-  return true;
+  if (!med.dosage?.trim() || med.mealInstruction === 'Uncertain' || med.uncertainFields.length > 0) {
+    return language === 'ta'
+      ? 'அளவு அல்லது உணவு நேரம் உறுதிப்படுத்தப்படவில்லை (திருத்தவும்)'
+      : language === 'hi'
+        ? 'खुराक या भोजन का समय अनिश्चित है (कृपया सुधारें)'
+        : 'Unresolved dosage or meal timing (edit details to include in reminders)';
+  }
+  return null;
+}
+
+function isEligibleForRecurringReminder(med: PrescriptionMedicine): boolean {
+  return getReminderExclusionReason(med, 'en') === null;
 }
 
 const COPY: Record<
@@ -349,7 +468,9 @@ function checkImageDimensions(dataUrl: string): Promise<{ width: number; height:
 
 export function PrescriptionScreen({
   language,
+  voiceState = 'idle',
   isVerified,
+  hasActiveSchedule = false,
   onVerifySchedule,
   onSaveToReminders,
   onRequestMic,
@@ -370,6 +491,7 @@ export function PrescriptionScreen({
   const [selectedMedId, setSelectedMedId] = useState<string | null>(null);
   const [editingMedId, setEditingMedId] = useState<string | null>(null);
   const [professionalConfirmChecked, setProfessionalConfirmChecked] = useState(false);
+  const [pendingReplaceConfirm, setPendingReplaceConfirm] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
 
   // Camera state
@@ -568,20 +690,21 @@ export function PrescriptionScreen({
   const buildMedicineSpeech = useCallback(
     (med: PrescriptionMedicine): string => {
       const strength = med.strength ? ` ${med.strength}` : '';
-      const dosage = med.dosage || 'dosage requires verification';
-      const freq = med.frequency ? `, ${med.frequency}` : '';
-      const duration = med.duration ? `, for ${med.duration}` : '';
-      const meal = med.mealInstruction === 'Uncertain' ? 'meal timing unverified' : med.mealInstruction;
+      const dosage = localizeDosage(med.dosage, language) || copy.uncertainBadge;
+      const freq = localizeFrequency(med.frequency, language);
+      const timing = localizeTimingText(med.timing, language);
+      const dur = localizeDuration(med.duration, language);
+      const meal = localizeMeal(med.mealInstruction, language);
 
       if (language === 'ta') {
-        return `${med.name}${strength}. அளவு: ${dosage}${freq}${duration}, ${meal}. ${med.generalInfo}`;
+        return `${med.name}${strength}. அளவு: ${dosage}${freq ? `, ${freq}` : ''}, ${timing}${dur ? `, ${dur}` : ''}, ${meal}. ${med.generalInfo}`;
       }
       if (language === 'hi') {
-        return `${med.name}${strength}. खुराक: ${dosage}${freq}${duration}, ${meal}. ${med.generalInfo}`;
+        return `${med.name}${strength}. खुराक: ${dosage}${freq ? `, ${freq}` : ''}, ${timing}${dur ? `, ${dur}` : ''}, ${meal}. ${med.generalInfo}`;
       }
-      return `${med.name}${strength}. Prescription instruction: ${dosage}${freq}${duration}, ${meal}. General info: ${med.generalInfo}`;
+      return `${med.name}${strength}. Prescription instruction: ${dosage}${freq ? `, ${freq}` : ''}, ${timing}${dur ? `, for ${dur}` : ''}, ${meal}. General info: ${med.generalInfo}`;
     },
-    [language]
+    [copy.uncertainBadge, language]
   );
 
   const speakMedicineAt = useCallback(
@@ -627,32 +750,82 @@ export function PrescriptionScreen({
     [buildMedicineSpeech, language, onSpeakAndListen]
   );
 
-  const handleSaveRemindersAction = useCallback(() => {
-    const list = medicinesRef.current;
-    if (list.length === 0) return;
-    const eligible = list.filter(isEligibleForRecurringReminder);
-    if (eligible.length === 0) {
-      const noneEligible: Record<SupportedLanguage, string> = {
-        en: 'No resolved recurring medicines were eligible to save. Please resolve uncertain fields first.',
-        ta: 'சேமிக்கத் தகுதியான தொடர் மருந்துகள் இல்லை. முதலில் உறுதிப்படுத்தப்படாத விவரங்களைத் திருத்தவும்.',
-        hi: 'सहेजने के लिए कोई स्पष्ट नियमित दवा पात्र नहीं है। कृपया पहले अनिश्चित विवरण सुधारें।',
-      };
-      setSavedNotice(noneEligible[language]);
-      speakText(noneEligible[language], language);
-      return;
-    }
-    const summary = onSaveToReminders?.(eligible);
-    const skippedCount = list.length - eligible.length;
-    const skippedNote =
-      skippedCount > 0 ? ` (${skippedCount} unresolved/one-time skipped)` : '';
-    setSavedNotice(
-      summary
-        ? `${copy.savedBanner} (${summary.addedCount} added, ${summary.totalCount} total)${skippedNote}`
-        : copy.savedBanner
-    );
-    voiceStageRef.current = 'done';
-    speakText(copy.savedBanner, language);
-  }, [copy.savedBanner, language, onSaveToReminders]);
+  const executeSaveReminders = useCallback(
+    (eligible: PrescriptionMedicine[], excluded: Array<{ name: string; reason: string }>) => {
+      const summary = onSaveToReminders?.(eligible);
+      setPendingReplaceConfirm(false);
+      const count = summary ? summary.totalCount : eligible.length;
+
+      let msg: string;
+      if (language === 'ta') {
+        msg = `${count} மருந்துகள் மருந்து நினைவூட்டலில் சேமிக்கப்பட்டன.`;
+        if (excluded.length > 0) {
+          msg += ` சேமிக்கப்படாதவை (${excluded.length}): ${excluded.map((e) => `${e.name} — ${e.reason}`).join('; ')}.`;
+        }
+      } else if (language === 'hi') {
+        msg = `${count} दवाइयाँ दवा रिमाइंडर में सहेजी गईं।`;
+        if (excluded.length > 0) {
+          msg += ` छोड़ी गई दवाइयाँ (${excluded.length}): ${excluded.map((e) => `${e.name} — ${e.reason}`).join('; ')}.`;
+        }
+      } else {
+        msg = `${count} medicines saved to Medication Reminders.`;
+        if (excluded.length > 0) {
+          msg += ` Excluded (${excluded.length}): ${excluded.map((e) => `${e.name} — ${e.reason}`).join('; ')}.`;
+        }
+      }
+
+      setSavedNotice(msg);
+      voiceStageRef.current = 'done';
+      speakText(msg, language);
+    },
+    [language, onSaveToReminders]
+  );
+
+  const handleSaveRemindersAction = useCallback(
+    (bypassReplacePrompt = false) => {
+      const list = medicinesRef.current;
+      if (list.length === 0) return;
+
+      const eligible: PrescriptionMedicine[] = [];
+      const excluded: Array<{ name: string; reason: string }> = [];
+      for (const med of list) {
+        const reason = getReminderExclusionReason(med, language);
+        if (reason === null) {
+          eligible.push(med);
+        } else {
+          excluded.push({ name: med.name, reason });
+        }
+      }
+
+      if (eligible.length === 0) {
+        const noneEligible: Record<SupportedLanguage, string> = {
+          en: `No resolved recurring medicines were eligible to save. Excluded: ${excluded.map((e) => `${e.name} (${e.reason})`).join('; ')}.`,
+          ta: `சேமிக்கத் தகுதியான தொடர் மருந்துகள் இல்லை. சேமிக்கப்படாதவை: ${excluded.map((e) => `${e.name} (${e.reason})`).join('; ')}.`,
+          hi: `सहेजने के लिए कोई स्पष्ट नियमित दवा पात्र नहीं है। छोड़ी गई: ${excluded.map((e) => `${e.name} (${e.reason})`).join('; ')}।`,
+        };
+        setSavedNotice(noneEligible[language]);
+        speakText(noneEligible[language], language);
+        return;
+      }
+
+      if (hasActiveSchedule && !bypassReplacePrompt) {
+        setPendingReplaceConfirm(true);
+        voiceStageRef.current = 'ask_replace_confirm';
+        const replaceAsk: Record<SupportedLanguage, string> = {
+          en: `You already have an active medication schedule. Say yes or confirm to replace it with these ${eligible.length} verified medicines.`,
+          ta: `ஏற்கனவே ஒரு மருந்து அட்டவணை உள்ளது. இந்த ${eligible.length} சரிபார்க்கப்பட்ட மருந்துகளால் மாற்ற "சரி" அல்லது "சேமிக்கவும்" என்று சொல்லுங்கள்.`,
+          hi: `पहले से एक सक्रिय दवा अनुसूची है। इन ${eligible.length} सत्यापित दवाइयों से बदलने के लिए "हाँ" या "ठीक है" बोलें।`,
+        };
+        onSpeakAndListen(replaceAsk[language], language, (s) =>
+          handleVoiceReplyRef.current(s)
+        );
+        return;
+      }
+
+      executeSaveReminders(eligible, excluded);
+    },
+    [executeSaveReminders, hasActiveSchedule, language, onSpeakAndListen]
+  );
 
   const handleVoiceReply = useCallback(
     (spoken: string) => {
@@ -733,9 +906,21 @@ export function PrescriptionScreen({
         }
       }
 
+      if (voiceStageRef.current === 'ask_replace_confirm') {
+        if (isAffirmativeResponse(lower)) {
+          handleSaveRemindersAction(true);
+          return;
+        }
+        if (isNegativeResponse(lower)) {
+          setPendingReplaceConfirm(false);
+          voiceStageRef.current = 'done';
+          return;
+        }
+      }
+
       if (voiceStageRef.current === 'ask_save_reminders') {
         if (isAffirmativeResponse(lower) || lower.includes('save')) {
-          handleSaveRemindersAction();
+          handleSaveRemindersAction(false);
         }
       }
     },
@@ -772,28 +957,32 @@ export function PrescriptionScreen({
     id: string,
     field: keyof Pick<
       PrescriptionMedicine,
-      'name' | 'dosage' | 'timing' | 'duration' | 'mealInstruction'
+      'name' | 'dosage' | 'frequency' | 'timing' | 'duration' | 'mealInstruction'
     >,
     value: string
   ) => {
-    setMedicines((prev) =>
-      prev.map((m) => {
+    setMedicines((prev) => {
+      const next = prev.map((m) => {
         if (m.id !== id) return m;
         const nextUncertain = m.uncertainFields.filter(
-          (f) => f !== field && !(field === 'mealInstruction' && value !== 'Uncertain' && f === 'mealInstruction')
+          (f) =>
+            f !== field &&
+            !(field === 'mealInstruction' && value !== 'Uncertain' && f === 'mealInstruction')
         );
         return { ...m, [field]: value, uncertainFields: nextUncertain };
-      })
-    );
+      });
+      medicinesRef.current = next;
+      return next;
+    });
   };
 
   const selectedMed = medicines.find((m) => m.id === selectedMedId) || null;
 
   return (
-    <div className="animate-page-in space-y-5">
+    <div className="animate-page-in space-y-4">
       {/* Top Capture & Upload Card */}
-      <div className="glass-panel rounded-3xl p-5 sm:p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+      <div className="glass-panel rounded-3xl p-4 sm:p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
           <div>
             <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
               {screenCopy.prescriptionTitle}
@@ -801,24 +990,30 @@ export function PrescriptionScreen({
             <p className="text-xs text-slate-600 sm:text-sm">{screenCopy.prescriptionSub}</p>
           </div>
           {onRequestMic && (
-            <button
-              type="button"
-              onClick={() => onRequestMic((s) => handleVoiceReplyRef.current(s))}
-              className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-white/85 px-3.5 py-2 text-xs font-bold text-teal-800 shadow-xs hover:bg-teal-50"
-            >
-              <Mic className="h-3.5 w-3.5 text-teal-600" aria-hidden="true" />
-              <span>{copy.voiceControlsBtn}</span>
-            </button>
+            <VoiceWaveIndicator
+              language={language}
+              voiceState={voiceState}
+              buttonLabel={copy.voiceControlsBtn}
+              onMicClick={() => onRequestMic((s) => handleVoiceReplyRef.current(s))}
+            />
           )}
         </div>
 
         {/* Camera / Upload Action Bar */}
         {!isCameraOpen && (
-          <div className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-dashed border-teal-300 bg-teal-50/50 p-5 sm:flex-row">
+          <div className="flex flex-col items-center justify-between gap-3 rounded-2xl border border-dashed border-teal-300 bg-teal-50/50 p-3.5 sm:flex-row">
             <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-teal-100 text-teal-700">
-                <FileScan className="h-6 w-6" aria-hidden="true" />
-              </div>
+              {previewUrl ? (
+                <img
+                  src={previewUrl}
+                  alt="Prescription preview"
+                  className="h-14 w-14 shrink-0 rounded-xl border border-teal-200 bg-white object-cover shadow-xs"
+                />
+              ) : (
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-teal-100 text-teal-700">
+                  <FileScan className="h-5 w-5" aria-hidden="true" />
+                </div>
+              )}
               <div>
                 <p className="text-sm font-bold text-slate-900">
                   {previewUrl ? copy.uploadedTitle : copy.emptyTitle}
@@ -827,17 +1022,17 @@ export function PrescriptionScreen({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => void openLiveCamera()}
-                className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-teal-600 to-cyan-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:opacity-95"
+                className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-teal-600 to-cyan-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-95 sm:text-sm"
               >
                 <Camera className="h-4 w-4" aria-hidden="true" />
                 <span>{copy.openCamera}</span>
               </button>
 
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-2xl border border-teal-200 bg-white px-4 py-2.5 text-sm font-semibold text-teal-800 shadow-xs hover:bg-teal-50">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-2xl border border-teal-200 bg-white px-3.5 py-2 text-xs font-semibold text-teal-800 shadow-xs hover:bg-teal-50 sm:text-sm">
                 <Upload className="h-4 w-4" aria-hidden="true" />
                 <span>{copy.uploadPhoto}</span>
                 <input
@@ -899,48 +1094,45 @@ export function PrescriptionScreen({
           </p>
         )}
 
-        {/* Uploaded Preview + Consent + Analyze / Retake */}
-        {previewUrl && !isCameraOpen && (
-          <div className="mt-4 space-y-3 rounded-2xl border border-teal-100 bg-white/85 p-3.5">
+        {/* Uploaded Preview + Consent (compact, only shown when awaiting consent) */}
+        {previewUrl && !isCameraOpen && stage === 'consent' && (
+          <div className="mt-3 flex flex-col items-center gap-3 rounded-2xl border border-teal-100 bg-white/85 p-3 sm:flex-row">
             <img
               src={previewUrl}
               alt="Prescription preview"
-              className="max-h-56 w-full rounded-xl object-contain"
+              className="h-28 w-28 shrink-0 rounded-xl object-cover"
             />
+            <div className="space-y-2.5">
+              <label className="flex items-start gap-2.5 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={consentChecked}
+                  onChange={(e) => setConsentChecked(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-teal-600"
+                />
+                <span>{copy.consentText}</span>
+              </label>
 
-            {stage === 'consent' && (
-              <div className="space-y-3 border-t border-slate-100 pt-3">
-                <label className="flex items-start gap-2.5 text-xs text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={consentChecked}
-                    onChange={(e) => setConsentChecked(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 accent-teal-600"
-                  />
-                  <span>{copy.consentText}</span>
-                </label>
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    disabled={!consentChecked}
-                    onClick={() => void runAnalysis()}
-                    className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-teal-600 to-cyan-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm disabled:opacity-50"
-                  >
-                    <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                    <span>{copy.analyzeBtn}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void openLiveCamera()}
-                    className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700"
-                  >
-                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                    <span>{copy.retakeBtn}</span>
-                  </button>
-                </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!consentChecked}
+                  onClick={() => void runAnalysis()}
+                  className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-teal-600 to-cyan-600 px-4 py-2 text-xs font-bold text-white shadow-sm disabled:opacity-50 sm:text-sm"
+                >
+                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                  <span>{copy.analyzeBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void openLiveCamera()}
+                  className="inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 sm:text-sm"
+                >
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                  <span>{copy.retakeBtn}</span>
+                </button>
               </div>
-            )}
+            </div>
           </div>
         )}
 
@@ -989,9 +1181,10 @@ export function PrescriptionScreen({
             {copy.extractedHeading} ({medicines.length})
           </h2>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {medicines.map((med, idx) => {
               const isSelected = selectedMedId === med.id;
+              const exclusionReason = getReminderExclusionReason(med, language);
               return (
                 <div
                   key={med.id}
@@ -1031,9 +1224,15 @@ export function PrescriptionScreen({
                             language={language}
                           />
                           <span className="text-xs font-semibold text-teal-700">
-                            {med.dosage || copy.uncertainBadge} · {localizeMeal(med.mealInstruction, language)}
+                            {localizeDosage(med.dosage, language) || copy.uncertainBadge} ·{' '}
+                            {localizeMeal(med.mealInstruction, language)}
                           </span>
                         </div>
+                        {exclusionReason && (
+                          <p className="mt-1.5 rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800">
+                            {exclusionReason}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -1076,7 +1275,7 @@ export function PrescriptionScreen({
               </div>
 
               {editingMedId === selectedMed.id ? (
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   <input
                     type="text"
                     value={selectedMed.name}
@@ -1094,11 +1293,31 @@ export function PrescriptionScreen({
                   />
                   <input
                     type="text"
+                    value={selectedMed.frequency || ''}
+                    placeholder="Frequency (e.g. Twice daily)"
+                    onChange={(e) =>
+                      updateMedicineField(selectedMed.id, 'frequency', e.target.value)
+                    }
+                    className="rounded-xl border border-teal-200 bg-white px-3 py-2 text-sm"
+                    aria-label="Frequency"
+                  />
+                  <input
+                    type="text"
                     value={selectedMed.timing}
-                    placeholder="Timing (e.g. Morning - 8:00 AM)"
+                    placeholder="Timing (e.g. Morning and Night)"
                     onChange={(e) => updateMedicineField(selectedMed.id, 'timing', e.target.value)}
                     className="rounded-xl border border-teal-200 bg-white px-3 py-2 text-sm"
                     aria-label="Timing"
+                  />
+                  <input
+                    type="text"
+                    value={selectedMed.duration || ''}
+                    placeholder="Duration (e.g. 5 days)"
+                    onChange={(e) =>
+                      updateMedicineField(selectedMed.id, 'duration', e.target.value)
+                    }
+                    className="rounded-xl border border-teal-200 bg-white px-3 py-2 text-sm"
+                    aria-label="Duration"
                   />
                   <select
                     value={selectedMed.mealInstruction}
@@ -1108,26 +1327,31 @@ export function PrescriptionScreen({
                     className="rounded-xl border border-teal-200 bg-white px-3 py-2 text-sm"
                     aria-label="Meal instruction"
                   >
-                    <option value="Before food">Before food</option>
-                    <option value="After food">After food</option>
-                    <option value="With food">With food</option>
-                    <option value="Uncertain">Uncertain</option>
+                    <option value="Before food">{localizeMeal('Before food', language)}</option>
+                    <option value="After food">{localizeMeal('After food', language)}</option>
+                    <option value="With food">{localizeMeal('With food', language)}</option>
+                    <option value="Uncertain">{localizeMeal('Uncertain', language)}</option>
                   </select>
                 </div>
               ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   <div className="rounded-2xl bg-white/80 p-3.5">
                     <p className="text-[11px] font-bold uppercase tracking-wide text-teal-700">
                       {copy.rxSectionLabel}
                     </p>
                     <p className="mt-1 text-sm text-slate-800">
-                      {selectedMed.dosage || copy.uncertainBadge} ·{' '}
-                      {selectedMed.frequency || copy.uncertainBadge} · {selectedMed.timing} ·{' '}
-                      {selectedMed.duration || copy.uncertainBadge} · {selectedMed.mealInstruction}
+                      {localizeDosage(selectedMed.dosage, language) || copy.uncertainBadge} ·{' '}
+                      {localizeFrequency(selectedMed.frequency, language) || copy.uncertainBadge} ·{' '}
+                      {localizeTimingText(selectedMed.timing, language)} ·{' '}
+                      {localizeDuration(selectedMed.duration, language) || copy.uncertainBadge} ·{' '}
+                      {localizeMeal(selectedMed.mealInstruction, language)}
                     </p>
                     {selectedMed.uncertainFields.length > 0 && (
                       <p className="mt-1.5 inline-block rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900">
-                        {copy.uncertainBadge}: {selectedMed.uncertainFields.join(', ')}
+                        {copy.uncertainBadge}:{' '}
+                        {selectedMed.uncertainFields
+                          .map((f) => localizeUncertainField(f, language))
+                          .join(', ')}
                       </p>
                     )}
                   </div>
@@ -1173,6 +1397,34 @@ export function PrescriptionScreen({
                 <span>{isVerified ? copy.verifiedBadge : copy.verifyBtn}</span>
               </button>
             </div>
+
+            {pendingReplaceConfirm && (
+              <div className="rounded-2xl border border-amber-300 bg-white/90 p-3.5 space-y-2.5">
+                <p className="text-xs font-semibold text-amber-950">
+                  {language === 'ta'
+                    ? 'ஏற்கனவே உள்ள மருந்து அட்டவணையைப் புதிய அட்டவணையால் மாற்றவா? (பழையது காப்பகப்படுத்தப்படும்)'
+                    : language === 'hi'
+                      ? 'क्या आप मौजूदा दवा अनुसूची को इस नई सत्यापित अनुसूची से बदलना चाहते हैं? (पिछली अनुसूची संग्रहीत होगी)'
+                      : 'Replace your previous active prescription schedule with this verified schedule? Previous reminders will be archived.'}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSaveRemindersAction(true)}
+                    className="rounded-xl bg-teal-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-teal-700"
+                  >
+                    {language === 'ta' ? 'ஆம், மாற்று' : language === 'hi' ? 'हाँ, बदलें' : 'Confirm Replace'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingReplaceConfirm(false)}
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    {copy.cancelBtn}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {savedNotice && (
               <p className="rounded-xl bg-emerald-100 px-3.5 py-2 text-xs font-bold text-emerald-900">

@@ -33,9 +33,26 @@ const sessionBookings: AppointmentRecord[] = [];
 
 const KEYWORD_SYNONYMS: Record<string, string[]> = {
   chennai: ['chennai', 'சென்னை', 'चेन्नई', 'chennai-la'],
-  general: ['general', 'fever', 'cough', 'cold', 'suresh', 'பொது', 'காய்ச்சல்', 'बुखार'],
-  cardiology: ['heart', 'chest', 'cardiology', 'apollo', 'anitha', 'இதயம்', 'दिल'],
-  orthopedics: ['bone', 'joint', 'knee', 'ortho', 'miot', 'vivek', 'எலும்பு', 'हड्डी'],
+  coimbatore: ['coimbatore', 'kovai', 'கோவை', 'கோயம்புத்தூர்', 'कोयंबटूर'],
+  madurai: ['madurai', 'மதுரை', 'मदुरै'],
+  trichy: ['trichy', 'tiruchirappalli', 'திருச்சி', 'त्रिची'],
+  salem: ['salem', 'சேலம்', 'सेलम'],
+  tirunelveli: ['tirunelveli', 'nellai', 'திருநெல்வேலி', 'நெல்லை', 'तिरुनेलवेली'],
+  bengaluru: ['bengaluru', 'bangalore', 'பெங்களூரு', 'बेंगलुरु'],
+  hyderabad: ['hyderabad', 'ஹைதராபாத்', 'हैदराबाद'],
+  kochi: ['kochi', 'cochin', 'கொச்சி', 'कोच्चि'],
+  mumbai: ['mumbai', 'bombay', 'மும்பை', 'मुंबई'],
+  delhi: ['delhi', 'new delhi', 'டெல்லி', 'दिल्ली'],
+  pune: ['pune', 'புனே', 'पुणे'],
+  'general medicine': ['general', 'fever', 'cough', 'cold', 'பொது', 'காய்ச்சல்', 'बुखार', 'सामान्य'],
+  cardiology: ['heart', 'chest', 'cardiology', 'cardiac', 'இதயம்', 'दिल', 'हृदय'],
+  orthopedics: ['bone', 'joint', 'knee', 'ortho', 'orthopedics', 'எலும்பு', 'हड्डी'],
+  dermatology: ['skin', 'rash', 'dermatology', 'தோல்', 'त्वचा'],
+  pediatrics: ['child', 'baby', 'kid', 'pediatric', 'pediatrics', 'குழந்தை', 'बच्चा', 'बाल'],
+  ent: ['ear', 'nose', 'throat', 'ent', 'காது', 'மூக்கு', 'தொண்டை', 'कान', 'नाक', 'गला'],
+  neurology: ['brain', 'nerve', 'headache', 'migraine', 'neurology', 'நரம்பு', 'தலைவலி', 'न्यूरो'],
+  ophthalmology: ['eye', 'vision', 'ophthalmology', 'கண்', 'आंख', 'नेत्र'],
+  dental: ['tooth', 'teeth', 'dental', 'dentist', 'பல்', 'दांत'],
 };
 
 export function searchPrototypeHospitals(query: string, language: SupportedLanguage): {
@@ -110,6 +127,18 @@ export function createPrototypeBooking(input: AppointmentBookingInput): {
     throw new Error('Selected doctor or appointment slot is not available.');
   }
 
+  const targetDateLabel = input.dateLabel || 'Tomorrow';
+  const duplicate = sessionBookings.find(
+    (b) =>
+      b.hospitalId === hospital.id &&
+      b.doctorId === doctor.id &&
+      b.dateLabel === targetDateLabel &&
+      b.slot === input.slot
+  );
+  if (duplicate) {
+    throw new Error('This appointment slot is already booked in your session.');
+  }
+
   const randomSuffix = Math.floor(1000 + Math.random() * 9000);
   const booking: AppointmentRecord = {
     bookingReference: `NMV-2026-${randomSuffix}`,
@@ -119,7 +148,7 @@ export function createPrototypeBooking(input: AppointmentBookingInput): {
     doctorId: doctor.id,
     doctorName: doctor.name,
     specialty: doctor.specialty,
-    dateLabel: input.dateLabel || 'Tomorrow',
+    dateLabel: targetDateLabel,
     slot: input.slot,
     status: 'Confirmed',
     isPrototypeSample: true,

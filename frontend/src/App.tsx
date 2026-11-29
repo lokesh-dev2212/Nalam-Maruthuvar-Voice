@@ -21,16 +21,30 @@ import {
   checkBackendHealth,
   fetchSessionBookings,
   type AppointmentRecord,
+  type PrescriptionMedicine,
 } from './services/api';
 import { WELCOME_COPY, type SupportedLanguage, type VoiceState } from './types/language';
 import type { ScreenId } from './types/navigation';
 
 const LANGUAGE_STORAGE_KEY = 'nalam_preferred_language';
 const VOICE_AUTH_STORAGE_KEY = 'nalam_voice_authorized';
+const REMINDERS_STORAGE_KEY = 'nalam_saved_reminders';
+
+function getSavedReminders(): PrescriptionMedicine[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(REMINDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PrescriptionMedicine[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 const DASHBOARD_GREETING: Record<SupportedLanguage, string> = {
   ta: 'வணக்கம்! இன்று நான் உங்களுக்கு எப்படி உதவலாம்?',
-  en: 'Hello! How can I help you today?',
+  en: 'Welcome! How can I help you today?',
   hi: 'नमस्ते! आज मैं आपकी कैसे मदद कर सकता हूँ?',
 };
 
@@ -65,6 +79,40 @@ export function App() {
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [bookingsError, setBookingsError] = useState('');
   const [isPrescriptionVerified, setIsPrescriptionVerified] = useState(false);
+  const [savedReminders, setSavedReminders] = useState<PrescriptionMedicine[]>(() =>
+    getSavedReminders()
+  );
+
+  const handleSaveVerifiedReminders = useCallback(
+    (medicines: PrescriptionMedicine[]): { addedCount: number; totalCount: number } => {
+      setIsPrescriptionVerified(true);
+      let addedCount = 0;
+      let totalCount = 0;
+      setSavedReminders((prev) => {
+        const existingKeys = new Set(
+          prev.map((m) =>
+            `${m.name.trim().toLowerCase()}|${(m.strength || '').trim().toLowerCase()}|${m.timing.trim().toLowerCase()}`
+          )
+        );
+        const next = [...prev];
+        for (const med of medicines) {
+          const key = `${med.name.trim().toLowerCase()}|${(med.strength || '').trim().toLowerCase()}|${med.timing.trim().toLowerCase()}`;
+          if (!existingKeys.has(key)) {
+            existingKeys.add(key);
+            next.push(med);
+            addedCount += 1;
+          }
+        }
+        totalCount = next.length;
+        if (typeof window !== 'undefined') {
+          window.localStorage.setItem(REMINDERS_STORAGE_KEY, JSON.stringify(next));
+        }
+        return next;
+      });
+      return { addedCount, totalCount };
+    },
+    []
+  );
 
   const hasGreetedDashboardRef = useRef(false);
   const isConversationActiveRef = useRef(false);
@@ -579,6 +627,8 @@ export function App() {
               language={language}
               isVerified={isPrescriptionVerified}
               onVerifySchedule={() => setIsPrescriptionVerified(true)}
+              onSaveToReminders={handleSaveVerifiedReminders}
+              onRequestMic={(cb) => triggerVoiceCapture(language, cb)}
               onSpeakAndListen={speakAndListen}
             />
           )}
@@ -587,6 +637,7 @@ export function App() {
             <RemindersScreen
               language={language}
               isVerified={isPrescriptionVerified}
+              savedReminders={savedReminders}
               onGoToPrescription={() => navigateToScreen('prescription')}
               onRequestVoice={triggerVoiceCapture}
               onSpeakAndListen={speakAndListen}

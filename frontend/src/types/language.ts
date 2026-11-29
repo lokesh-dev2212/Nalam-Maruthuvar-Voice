@@ -51,7 +51,7 @@ export interface WelcomeCopy {
 export const WELCOME_COPY: Record<SupportedLanguage, WelcomeCopy> = {
   en: {
     brandName: 'Nalam Maruthuvar Voice',
-    greeting: 'Vanakkam! How can I help you today?',
+    greeting: 'Welcome! How can I help you today?',
     subtitle: 'Your Multilingual Voice-First Healthcare Companion',
     selectLanguage: 'Choose your language',
     micIdle: 'Tap microphone to speak',

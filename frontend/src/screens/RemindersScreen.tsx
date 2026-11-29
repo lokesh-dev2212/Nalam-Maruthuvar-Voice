@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Mic, Pill, ShieldAlert, SkipForward, Volume2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Mic, Pill, ShieldAlert, SkipForward, Sparkles, Volume2 } from 'lucide-react';
 import { SAMPLE_PRESCRIPTION_MEDICINES } from '../data/prototypeClinicalData';
+import { isAffirmativeResponse } from '../modules/speech/voiceEngine';
+import type { PrescriptionMedicine } from '../services/api';
 import { SCREEN_COPY, type SupportedLanguage } from '../types/language';
 
 interface RemindersScreenProps {
   language: SupportedLanguage;
   isVerified: boolean;
+  savedReminders?: PrescriptionMedicine[];
   onGoToPrescription: () => void;
   onRequestVoice: (lang: SupportedLanguage, onTranscript: (text: string) => void) => void;
   onSpeakAndListen: (
@@ -16,58 +19,361 @@ interface RemindersScreenProps {
 }
 
 type MedStatus = 'pending' | 'taken' | 'skipped';
+type SchedulePeriod = 'morning' | 'afternoon' | 'night';
+
+function getCurrentLocalPeriod(): SchedulePeriod {
+  const hour = new Date().getHours();
+  if (hour >= 5 && hour < 12) return 'morning';
+  if (hour >= 12 && hour < 17) return 'afternoon';
+  return 'night';
+}
+
+function detectSchedulePeriod(timing: string, frequency?: string | null): SchedulePeriod {
+  const combined = `${timing} ${frequency || ''}`.toLowerCase();
+  if (
+    combined.includes('night') ||
+    combined.includes('evening') ||
+    combined.includes('dinner') ||
+    combined.includes('bed') ||
+    (combined.includes('pm') &&
+      !combined.includes('12:') &&
+      !combined.includes('1:') &&
+      !combined.includes('2:') &&
+      !combined.includes('3:') &&
+      !combined.includes('4:')) ||
+    combined.includes('இரவு') ||
+    combined.includes('மாலை') ||
+    combined.includes('रात')
+  ) {
+    return 'night';
+  }
+  if (
+    combined.includes('afternoon') ||
+    combined.includes('noon') ||
+    combined.includes('lunch') ||
+    combined.includes('12:') ||
+    combined.includes('1:') ||
+    combined.includes('2:') ||
+    combined.includes('3:') ||
+    combined.includes('4:') ||
+    combined.includes('மதியம்') ||
+    combined.includes('दोपहर')
+  ) {
+    return 'afternoon';
+  }
+  return 'morning';
+}
+
+function SchedulePeriodBadge({
+  period,
+  language,
+}: {
+  period: SchedulePeriod;
+  language: SupportedLanguage;
+}) {
+  const labels: Record<SchedulePeriod, Record<SupportedLanguage, string>> = {
+    morning: { en: 'Morning', ta: 'காலை', hi: 'सुबह' },
+    afternoon: { en: 'Afternoon', ta: 'மதியம்', hi: 'दोपहर' },
+    night: { en: 'Night', ta: 'இரவு', hi: 'रात' },
+  };
+
+  if (period === 'morning') {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200/80 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
+          <path d="M4 18h16" stroke="#d97706" strokeWidth="2" strokeLinecap="round" />
+          <path d="M7 18a5 5 0 0 1 10 0" fill="#fbbf24" stroke="#d97706" strokeWidth="1.5" />
+          <path
+            d="M12 6v3M6.5 9.5l2 2M17.5 9.5l-2 2"
+            stroke="#f59e0b"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+        </svg>
+        <span>{labels.morning[language]}</span>
+      </span>
+    );
+  }
+  if (period === 'afternoon') {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200/80 bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-800">
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="4.5" fill="#fb923c" stroke="#ea580c" strokeWidth="1.5" />
+          <path
+            d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"
+            stroke="#f97316"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
+        </svg>
+        <span>{labels.afternoon[language]}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-800">
+      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" aria-hidden="true">
+        <path
+          d="M15.5 4.5a7.5 7.5 0 1 0 4 13.8A6.5 6.5 0 0 1 15.5 4.5Z"
+          fill="#818cf8"
+          stroke="#4f46e5"
+          strokeWidth="1.5"
+        />
+        <circle cx="17.5" cy="7.5" r="1" fill="#6366f1" />
+      </svg>
+      <span>{labels.night[language]}</span>
+    </span>
+  );
+}
+
+function localizeMeal(
+  meal: PrescriptionMedicine['mealInstruction'],
+  language: SupportedLanguage
+): string {
+  const map: Record<PrescriptionMedicine['mealInstruction'], Record<SupportedLanguage, string>> = {
+    'Before food': { en: 'Before food', ta: 'உணவுக்கு முன்', hi: 'खाने से पहले' },
+    'After food': { en: 'After food', ta: 'உணவுக்குப் பிறகு', hi: 'खाने के बाद' },
+    'With food': { en: 'With food', ta: 'உணவுடன்', hi: 'भोजन के साथ' },
+    Uncertain: {
+      en: 'Meal timing unverified',
+      ta: 'உணவு நேரம் உறுதிப்படுத்தப்படவில்லை',
+      hi: 'भोजन का समय अनिश्चित',
+    },
+  };
+  return map[meal][language];
+}
+
+const UI_COPY: Record<
+  SupportedLanguage,
+  {
+    verifiedBadge: string;
+    demoBadge: string;
+    verifyBanner: string;
+    verifyButton: string;
+    askByVoice: string;
+    samplePromptBtn: string;
+    dueNowBadge: string;
+    takenBadge: string;
+    skippedBadge: string;
+  }
+> = {
+  en: {
+    verifiedBadge: 'Schedule Verified',
+    demoBadge: 'Demo Schedule · Awaiting Verification',
+    verifyBanner: 'Please verify the prescription before activating medication reminders.',
+    verifyButton: 'Verify in Prescription Scan',
+    askByVoice: 'Ask by Voice',
+    samplePromptBtn: '“What medicine should I take now?”',
+    dueNowBadge: 'Scheduled',
+    takenBadge: 'Taken',
+    skippedBadge: 'Skipped',
+  },
+  ta: {
+    verifiedBadge: 'உறுதிப்படுத்தப்பட்ட அட்டவணை',
+    demoBadge: 'மாதிரி அட்டவணை · சரிபார்ப்பு தேவை',
+    verifyBanner: 'மருந்து நினைவூட்டல்களை இயக்கும் முன் மருந்து சீட்டைச் சரிபார்க்கவும்.',
+    verifyButton: 'மருந்து சீட்டில் சரிபார்க்கவும்',
+    askByVoice: 'குரலில் கேளுங்கள்',
+    samplePromptBtn: '“இப்போது எந்த மாத்திரை எடுக்க வேண்டும்?”',
+    dueNowBadge: 'பரிந்துரைக்கப்பட்டது',
+    takenBadge: 'எடுத்தேன்',
+    skippedBadge: 'தவிர்க்கப்பட்டது',
+  },
+  hi: {
+    verifiedBadge: 'सत्यापित अनुसूची',
+    demoBadge: 'डेमो अनुसूची · सत्यापन शेष',
+    verifyBanner: 'दवा रिमाइंडर सक्रिय करने से पहले कृपया पर्चे को सत्यापित करें।',
+    verifyButton: 'पर्चा स्कैन में सत्यापित करें',
+    askByVoice: 'आवाज़ से पूछें',
+    samplePromptBtn: '“मुझे अभी कौन सी दवा लेनी है?”',
+    dueNowBadge: 'निर्धारित',
+    takenBadge: 'ली गई',
+    skippedBadge: 'छोड़ी गई',
+  },
+};
 
 export function RemindersScreen({
   language,
   isVerified,
+  savedReminders = [],
   onGoToPrescription,
   onRequestVoice,
   onSpeakAndListen,
 }: RemindersScreenProps) {
   const screenCopy = SCREEN_COPY[language];
+  const ui = UI_COPY[language];
   const [statuses, setStatuses] = useState<Record<string, MedStatus>>({
     'paracetamol-500': 'taken',
     'amoxicillin-500': 'pending',
     'pantoprazole-40': 'pending',
   });
   const [voiceAnswer, setVoiceAnswer] = useState('');
+  const [highlightedIds, setHighlightedIds] = useState<string[]>([]);
   const hasGuidedRef = useRef(false);
+  const handleQueryRef = useRef<(query?: string) => void>(() => {});
+
+  const activeMedicines = useMemo(() => {
+    if (savedReminders.length > 0) {
+      return savedReminders.map((med) => ({
+        id: med.id,
+        name: med.strength ? `${med.name} ${med.strength}` : med.name,
+        dosage: med.dosage || 'As advised',
+        timing: med.timing || 'As advised',
+        frequency: med.frequency,
+        duration: med.duration,
+        mealInstruction: med.mealInstruction,
+        period: detectSchedulePeriod(med.timing, med.frequency),
+      }));
+    }
+    return SAMPLE_PRESCRIPTION_MEDICINES.map((med) => ({
+      id: med.id,
+      name: med.name,
+      dosage: med.dosage,
+      timing: med.timing,
+      frequency: null as string | null,
+      duration: null as string | null,
+      mealInstruction: med.mealInstruction,
+      period: detectSchedulePeriod(med.timing, null),
+    }));
+  }, [savedReminders]);
 
   const handleStatusChange = (id: string, status: MedStatus) => {
     setStatuses((prev) => ({ ...prev, [id]: status }));
   };
 
   const answerMedicationQuery = useCallback(
-    (_queryText?: string) => {
-      const nextMed =
-        SAMPLE_PRESCRIPTION_MEDICINES.find((med) => statuses[med.id] === 'pending') ||
-        SAMPLE_PRESCRIPTION_MEDICINES[0];
+    (queryText?: string) => {
+      const lower = (queryText || '').trim().toLowerCase();
+      const currentPeriod = getCurrentLocalPeriod();
 
-      const replyByLang: Record<SupportedLanguage, string> = {
-        en: `From the ${isVerified ? 'verified' : 'demo'} schedule, next due (${nextMed.timing}): Take ${nextMed.name}, ${nextMed.dosage}, ${nextMed.mealInstruction.toLowerCase()}.`,
-        ta: `${isVerified ? 'உறுதிப்படுத்தப்பட்ட' : 'மாதிரி'} அட்டவணைப்படி (${nextMed.timing}): ${nextMed.name}, ${nextMed.dosage}, ${nextMed.mealInstruction === 'After food' ? 'உணவுக்குப் பிறகு' : 'உணவுக்கு முன்'} எடுக்கவும்.`,
-        hi: `${isVerified ? 'सत्यापित' : 'डेमो'} शेड्यूल के अनुसार (${nextMed.timing}): ${nextMed.name}, ${nextMed.dosage}, ${nextMed.mealInstruction === 'After food' ? 'खाने के बाद' : 'खाने से पहले'} लें।`,
+      const requestedPeriod: SchedulePeriod | null =
+        lower.includes('morning') || lower.includes('காலை') || lower.includes('सुबह')
+          ? 'morning'
+          : lower.includes('afternoon') || lower.includes('மதியம்') || lower.includes('दोपहर')
+            ? 'afternoon'
+            : lower.includes('night') ||
+                lower.includes('evening') ||
+                lower.includes('இரவு') ||
+                lower.includes('மாலை') ||
+                lower.includes('रात')
+              ? 'night'
+              : null;
+
+      const isStatusQuestion =
+        lower.includes('have i taken') ||
+        lower.includes('did i take') ||
+        lower.includes('already') ||
+        lower.includes('எடுத்தேனா') ||
+        lower.includes('சாப்பிட்டேனா') ||
+        lower.includes('ली क्या') ||
+        lower.includes('खाई क्या');
+
+      const targetPeriod = requestedPeriod || currentPeriod;
+      const periodMeds = activeMedicines.filter((m) => m.period === targetPeriod);
+      const pendingMeds = periodMeds.filter((m) => (statuses[m.id] || 'pending') === 'pending');
+
+      if (isStatusQuestion) {
+        if (periodMeds.length === 0) {
+          const noneMsg: Record<SupportedLanguage, string> = {
+            en: `No medicines are scheduled for ${targetPeriod}.`,
+            ta: `இந்த நேரத்திற்கு மருந்துகள் எதுவும் இல்லை.`,
+            hi: `इस समय के लिए कोई दवा निर्धारित नहीं है।`,
+          };
+          setHighlightedIds([]);
+          setVoiceAnswer(noneMsg[language]);
+          onSpeakAndListen(noneMsg[language], language, (q) => handleQueryRef.current(q));
+          return;
+        }
+        setHighlightedIds(periodMeds.map((m) => m.id));
+        const summary = periodMeds
+          .map((m) => {
+            const st = statuses[m.id] || 'pending';
+            const stText =
+              st === 'taken'
+                ? ui.takenBadge
+                : st === 'skipped'
+                  ? ui.skippedBadge
+                  : language === 'ta'
+                    ? 'இன்னும் எடுக்கவில்லை'
+                    : language === 'hi'
+                      ? 'अभी बाकी है'
+                      : 'Pending';
+            return `${m.name}: ${stText}`;
+          })
+          .join('. ');
+        setVoiceAnswer(summary);
+        onSpeakAndListen(summary, language, (q) => handleQueryRef.current(q));
+        return;
+      }
+
+      const targetList = requestedPeriod ? periodMeds : pendingMeds;
+      if (targetList.length === 0) {
+        setHighlightedIds([]);
+        const noneDue: Record<SupportedLanguage, string> = {
+          en: 'No medicine is currently due right now based on your schedule.',
+          ta: 'உங்கள் அட்டவணைப்படி இப்போது எடுக்க வேண்டிய மருந்துகள் எதுவும் இல்லை.',
+          hi: 'आपकी अनुसूची के अनुसार अभी कोई दवा देय नहीं है।',
+        };
+        setVoiceAnswer(noneDue[language]);
+        onSpeakAndListen(noneDue[language], language, (q) => handleQueryRef.current(q));
+        return;
+      }
+
+      setHighlightedIds(targetList.map((m) => m.id));
+      const spokenItems = targetList
+        .map(
+          (m) =>
+            `${m.name}, ${m.dosage}, ${m.timing}, ${localizeMeal(m.mealInstruction, language)}`
+        )
+        .join('. ');
+
+      const prefix: Record<SupportedLanguage, string> = {
+        en: requestedPeriod ? `Scheduled ${requestedPeriod} medicines: ` : 'Currently due: ',
+        ta: requestedPeriod ? 'அட்டவணை மருந்துகள்: ' : 'இப்போது எடுக்க வேண்டியது: ',
+        hi: requestedPeriod ? 'निर्धारित दवाइयाँ: ' : 'अभी लेने योग्य दवा: ',
       };
-
-      const reply = replyByLang[language];
+      const reply = `${prefix[language]}${spokenItems}.`;
       setVoiceAnswer(reply);
-      onSpeakAndListen(reply, language, answerMedicationQuery);
+      onSpeakAndListen(reply, language, (q) => handleQueryRef.current(q));
     },
-    [isVerified, language, onSpeakAndListen, statuses]
+    [activeMedicines, language, onSpeakAndListen, statuses, ui.skippedBadge, ui.takenBadge]
   );
+
+  useEffect(() => {
+    handleQueryRef.current = answerMedicationQuery;
+  }, [answerMedicationQuery]);
 
   useEffect(() => {
     if (hasGuidedRef.current) return;
     hasGuidedRef.current = true;
 
-    const introByLang: Record<SupportedLanguage, string> = {
-      en: 'What medication information do you need? You can ask which tablet to take now.',
-      ta: 'உங்களுக்கு எந்த மருந்து தகவல் வேண்டும்? இப்போது எந்த மாத்திரை போட வேண்டும் என்று கேட்கலாம்.',
-      hi: 'आपको दवा के बारे में क्या जानकारी चाहिए? आप पूछ सकते हैं कि अभी कौन सी गोली लेनी है।',
+    const period = getCurrentLocalPeriod();
+    const greetingByPeriod: Record<SchedulePeriod, Record<SupportedLanguage, string>> = {
+      morning: {
+        en: 'Good morning! Would you like to know which medicines are scheduled now?',
+        ta: 'காலை வணக்கம்! இப்போது எடுக்க வேண்டிய மருந்துகளைப் பற்றி அறிய விரும்புகிறீர்களா?',
+        hi: 'सुप्रभात! क्या आप जानना चाहते हैं कि अभी कौन सी दवाइयाँ निर्धारित हैं?',
+      },
+      afternoon: {
+        en: 'Good afternoon! Would you like to know which medicines are scheduled now?',
+        ta: 'மதிய வணக்கம்! இப்போது எடுக்க வேண்டிய மருந்துகளைப் பற்றி அறிய விரும்புகிறீர்களா?',
+        hi: 'नमस्कार! क्या आप जानना चाहते हैं कि अभी कौन सी दवाइयाँ निर्धारित हैं?',
+      },
+      night: {
+        en: 'Good evening! Would you like to know which medicines are scheduled now?',
+        ta: 'மாலை வணக்கம்! இப்போது எடுக்க வேண்டிய மருந்துகளைப் பற்றி அறிய விரும்புகிறீர்களா?',
+        hi: 'शुभ संध्या! क्या आप जानना चाहते हैं कि अभी कौन सी दवाइयाँ निर्धारित हैं?',
+      },
     };
 
-    onSpeakAndListen(introByLang[language], language, answerMedicationQuery);
-  }, [answerMedicationQuery, language, onSpeakAndListen]);
+    onSpeakAndListen(greetingByPeriod[period][language], language, (spoken) => {
+      if (isAffirmativeResponse(spoken)) {
+        handleQueryRef.current('now');
+      } else {
+        handleQueryRef.current(spoken);
+      }
+    });
+  }, [language, onSpeakAndListen]);
 
   return (
     <div className="animate-page-in space-y-5">
@@ -81,27 +387,27 @@ export function RemindersScreen({
           </div>
           <span
             className={`rounded-full px-3 py-1 text-xs font-semibold ${
-              isVerified
+              isVerified || savedReminders.length > 0
                 ? 'bg-emerald-100 text-emerald-800'
                 : 'border border-amber-200 bg-amber-50 text-amber-800'
             }`}
           >
-            {isVerified ? 'Schedule Verified' : 'Demo Schedule · Awaiting Verification'}
+            {isVerified || savedReminders.length > 0 ? ui.verifiedBadge : ui.demoBadge}
           </span>
         </div>
 
-        {!isVerified && (
+        {!isVerified && savedReminders.length === 0 && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 p-4">
             <div className="flex items-center gap-2.5 text-sm text-amber-950">
               <ShieldAlert className="h-5 w-5 shrink-0 text-amber-700" aria-hidden="true" />
-              <span>Please verify the prescription before activating medication reminders.</span>
+              <span>{ui.verifyBanner}</span>
             </div>
             <button
               type="button"
               onClick={onGoToPrescription}
               className="rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-700"
             >
-              Verify in Prescription Scan
+              {ui.verifyButton}
             </button>
           </div>
         )}
@@ -109,18 +415,18 @@ export function RemindersScreen({
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
-            onClick={() => onRequestVoice(language, answerMedicationQuery)}
+            onClick={() => onRequestVoice(language, (q) => handleQueryRef.current(q))}
             className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-teal-600 to-cyan-600 px-4 py-3 text-sm font-bold text-white shadow-sm hover:opacity-95"
           >
             <Mic className="h-4 w-4" aria-hidden="true" />
-            <span>Ask by Voice</span>
+            <span>{ui.askByVoice}</span>
           </button>
           <button
             type="button"
-            onClick={() => answerMedicationQuery('Ippo naan enna tablet podanum?')}
+            onClick={() => answerMedicationQuery('now')}
             className="rounded-2xl border border-teal-200 bg-white px-4 py-3 text-xs font-semibold text-teal-800 hover:bg-teal-50"
           >
-            “Ippo naan enna tablet podanum?”
+            {ui.samplePromptBtn}
           </button>
         </div>
 
@@ -132,32 +438,50 @@ export function RemindersScreen({
         )}
       </div>
 
-      <div className="space-y-3">
-        {SAMPLE_PRESCRIPTION_MEDICINES.map((med, idx) => {
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        {activeMedicines.map((med, idx) => {
           const status = statuses[med.id] || 'pending';
+          const isHighlighted = highlightedIds.includes(med.id);
           return (
-            <div key={med.id} className="glass-card rounded-2xl p-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+            <div
+              key={med.id}
+              className={`glass-card rounded-2xl p-4 transition ${
+                isHighlighted ? 'ring-2 ring-teal-500 shadow-[0_12px_28px_-10px_rgba(13,148,136,0.35)]' : ''
+              }`}
+            >
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
                 <div className="flex items-start gap-3">
                   <div
                     className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
-                      idx === 1 ? 'bg-rose-50 text-rose-600' : 'bg-teal-50 text-teal-700'
+                      idx % 2 === 1 ? 'bg-rose-50 text-rose-600' : 'bg-teal-50 text-teal-700'
                     }`}
                   >
                     <Pill className="h-5 w-5" aria-hidden="true" />
                   </div>
-                  <div>
-                    <p className="font-bold text-slate-900">{med.name}</p>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="font-bold text-slate-900">{med.name}</p>
+                      {isHighlighted && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-2 py-0.5 text-[10px] font-bold text-teal-800">
+                          <Sparkles className="h-3 w-3" aria-hidden="true" />
+                          <span>{ui.dueNowBadge}</span>
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs font-medium text-slate-600">
                       {med.dosage} · {med.timing}
+                      {med.duration ? ` · ${med.duration}` : ''}
                     </p>
-                    <span className="mt-1 inline-block rounded-full bg-cyan-100 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-900">
-                      {med.mealInstruction}
-                    </span>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <SchedulePeriodBadge period={med.period} language={language} />
+                      <span className="inline-block rounded-full bg-cyan-100 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-900">
+                        {localizeMeal(med.mealInstruction, language)}
+                      </span>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
                     onClick={() => handleStatusChange(med.id, 'taken')}
@@ -168,7 +492,7 @@ export function RemindersScreen({
                     }`}
                   >
                     <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Taken</span>
+                    <span>{screenCopy.takenBtn}</span>
                   </button>
                   <button
                     type="button"
@@ -180,7 +504,7 @@ export function RemindersScreen({
                     }`}
                   >
                     <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Skip</span>
+                    <span>{screenCopy.skipBtn}</span>
                   </button>
                 </div>
               </div>

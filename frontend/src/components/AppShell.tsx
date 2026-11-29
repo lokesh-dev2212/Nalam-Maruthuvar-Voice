@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, WELCOME_COPY, type SupportedLanguage } from '../types/language';
 import { NAV_ITEMS, type ScreenId } from '../types/navigation';
-import { BackendStatusBadge } from './BackendStatusBadge';
 
 interface AppShellProps {
   activeScreen: ScreenId;
@@ -34,7 +33,7 @@ const SCREEN_ICONS: Record<ScreenId, typeof Home> = {
 export function AppShell({
   activeScreen,
   language,
-  backendStatus,
+  backendStatus: _backendStatus,
   onSelectScreen,
   onSelectLanguage,
   children,
@@ -86,12 +85,12 @@ export function AppShell({
           </nav>
         </div>
 
-        {/* Bottom Sidebar 3D Hospital Illustration & Status */}
-        <div className="space-y-3 pt-4">
-          <div className="relative overflow-hidden rounded-3xl border border-white/85 bg-gradient-to-b from-[#eefbf9] via-[#e2f5fb] to-[#cff0f4] p-2.5 shadow-[0_14px_30px_-14px_rgba(13,148,136,0.28)]">
+        {/* Bottom Sidebar 3D Hospital Illustration */}
+        <div className="pt-4">
+          <div className="relative overflow-hidden rounded-3xl border border-white/85 bg-gradient-to-b from-[#eefbf9] via-[#e2f5fb] to-[#cff0f4] px-3 py-3.5 shadow-[0_14px_30px_-14px_rgba(13,148,136,0.28)]">
             <svg
               viewBox="0 0 240 130"
-              className="h-28 w-full drop-shadow-sm"
+              className="h-30 w-full drop-shadow-sm"
               role="img"
               aria-label="3D hospital care illustration"
             >
@@ -145,16 +144,6 @@ export function AppShell({
               <circle cx="208" cy="80" r="11" fill="#34d399" fillOpacity="0.85" />
               <circle cx="213" cy="84" r="7" fill="#10b981" fillOpacity="0.75" />
             </svg>
-            <div className="mt-1 flex justify-center">
-              <BackendStatusBadge
-                status={backendStatus}
-                labels={{
-                  checking: copy.apiChecking,
-                  connected: copy.apiConnected,
-                  offline: copy.apiUnavailable,
-                }}
-              />
-            </div>
           </div>
         </div>
       </aside>

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Pill, ShieldAlert, SkipForward, Sparkles, Volume2 } from 'lucide-react';
+import { Check, FileScan, Pill, ShieldAlert, SkipForward, Sparkles, Volume2 } from 'lucide-react';
 import { VoiceWaveIndicator } from '../components/VoiceWaveIndicator';
-import { SAMPLE_PRESCRIPTION_MEDICINES } from '../data/prototypeClinicalData';
 import { isAffirmativeResponse } from '../modules/speech/voiceEngine';
 import type { PrescriptionMedicine } from '../services/api';
 import { SCREEN_COPY, type SupportedLanguage, type VoiceState } from '../types/language';
@@ -165,11 +164,14 @@ const UI_COPY: Record<
     dueNowBadge: string;
     takenBadge: string;
     skippedBadge: string;
+    emptyTitle: string;
+    emptyBody: string;
+    scanBtn: string;
   }
 > = {
   en: {
     verifiedBadge: 'Schedule Verified',
-    demoBadge: 'Demo Schedule · Awaiting Verification',
+    demoBadge: 'No Active Schedule',
     verifyBanner: 'Please verify the prescription before activating medication reminders.',
     verifyButton: 'Verify in Prescription Scan',
     askByVoice: 'Ask by Voice',
@@ -177,10 +179,14 @@ const UI_COPY: Record<
     dueNowBadge: 'Scheduled',
     takenBadge: 'Taken',
     skippedBadge: 'Skipped',
+    emptyTitle: 'No Medication Reminders Yet',
+    emptyBody:
+      'Scan and verify your doctor’s prescription to activate personalized medication reminders.',
+    scanBtn: 'Scan Prescription',
   },
   ta: {
     verifiedBadge: 'உறுதிப்படுத்தப்பட்ட அட்டவணை',
-    demoBadge: 'மாதிரி அட்டவணை · சரிபார்ப்பு தேவை',
+    demoBadge: 'செயலில் அட்டவணை இல்லை',
     verifyBanner: 'மருந்து நினைவூட்டல்களை இயக்கும் முன் மருந்து சீட்டைச் சரிபார்க்கவும்.',
     verifyButton: 'மருந்து சீட்டில் சரிபார்க்கவும்',
     askByVoice: 'குரலில் கேளுங்கள்',
@@ -188,10 +194,14 @@ const UI_COPY: Record<
     dueNowBadge: 'பரிந்துரைக்கப்பட்டது',
     takenBadge: 'எடுத்தேன்',
     skippedBadge: 'தவிர்க்கப்பட்டது',
+    emptyTitle: 'மருந்து நினைவூட்டல்கள் இன்னும் இல்லை',
+    emptyBody:
+      'உங்கள் மருந்து நினைவூட்டல்களை இயக்க மருந்து சீட்டை ஸ்கேன் செய்து சரிபார்க்கவும்.',
+    scanBtn: 'மருந்து சீட்டை ஸ்கேன் செய்',
   },
   hi: {
     verifiedBadge: 'सत्यापित अनुसूची',
-    demoBadge: 'डेमो अनुसूची · सत्यापन शेष',
+    demoBadge: 'कोई सक्रिय अनुसूची नहीं',
     verifyBanner: 'दवा रिमाइंडर सक्रिय करने से पहले कृपया पर्चे को सत्यापित करें।',
     verifyButton: 'पर्चा स्कैन में सत्यापित करें',
     askByVoice: 'आवाज़ से पूछें',
@@ -199,6 +209,10 @@ const UI_COPY: Record<
     dueNowBadge: 'निर्धारित',
     takenBadge: 'ली गई',
     skippedBadge: 'छोड़ी गई',
+    emptyTitle: 'अभी कोई दवा रिमाइंडर नहीं है',
+    emptyBody:
+      'अपनी दवा रिमाइंडर सक्रिय करने के लिए डॉक्टर का पर्चा स्कैन और सत्यापित करें।',
+    scanBtn: 'पर्चा स्कैन करें',
   },
 };
 
@@ -213,38 +227,22 @@ export function RemindersScreen({
 }: RemindersScreenProps) {
   const screenCopy = SCREEN_COPY[language];
   const ui = UI_COPY[language];
-  const [statuses, setStatuses] = useState<Record<string, MedStatus>>({
-    'paracetamol-500': 'taken',
-    'amoxicillin-500': 'pending',
-    'pantoprazole-40': 'pending',
-  });
+  const [statuses, setStatuses] = useState<Record<string, MedStatus>>({});
   const [voiceAnswer, setVoiceAnswer] = useState('');
   const [highlightedIds, setHighlightedIds] = useState<string[]>([]);
   const hasGuidedRef = useRef(false);
   const handleQueryRef = useRef<(query?: string) => void>(() => {});
 
   const activeMedicines = useMemo(() => {
-    if (savedReminders.length > 0) {
-      return savedReminders.map((med) => ({
-        id: med.id,
-        name: med.strength ? `${med.name} ${med.strength}` : med.name,
-        dosage: med.dosage || 'As advised',
-        timing: med.timing || 'As advised',
-        frequency: med.frequency,
-        duration: med.duration,
-        mealInstruction: med.mealInstruction,
-        periods: detectSchedulePeriods(med.timing, med.frequency),
-      }));
-    }
-    return SAMPLE_PRESCRIPTION_MEDICINES.map((med) => ({
+    return savedReminders.map((med) => ({
       id: med.id,
-      name: med.name,
-      dosage: med.dosage,
-      timing: med.timing,
-      frequency: null as string | null,
-      duration: null as string | null,
+      name: med.strength ? `${med.name} ${med.strength}` : med.name,
+      dosage: med.dosage || 'As advised',
+      timing: med.timing || 'As advised',
+      frequency: med.frequency,
+      duration: med.duration,
       mealInstruction: med.mealInstruction,
-      periods: detectSchedulePeriods(med.timing, null),
+      periods: detectSchedulePeriods(med.timing, med.frequency),
     }));
   }, [savedReminders]);
 
@@ -254,6 +252,22 @@ export function RemindersScreen({
 
   const answerMedicationQuery = useCallback(
     (queryText?: string) => {
+      if (activeMedicines.length === 0) {
+        const emptyVoiceMsg: Record<SupportedLanguage, string> = {
+          en: 'You have no verified medication reminders yet. Please scan and verify a prescription first.',
+          ta: 'உங்களுக்கு இன்னும் சரிபார்க்கப்பட்ட மருந்து நினைவூட்டல்கள் இல்லை. முதலில் மருந்து சீட்டை ஸ்கேன் செய்து சரிபார்க்கவும்.',
+          hi: 'आपके पास अभी कोई सत्यापित दवा रिमाइंडर नहीं है। कृपया पहले पर्चा स्कैन और सत्यापित करें।',
+        };
+        setHighlightedIds([]);
+        setVoiceAnswer(emptyVoiceMsg[language]);
+        onSpeakAndListen(emptyVoiceMsg[language], language, (s) => {
+          if (isAffirmativeResponse(s) || s.toLowerCase().includes('scan')) {
+            onGoToPrescription();
+          }
+        });
+        return;
+      }
+
       const lower = (queryText || '').trim().toLowerCase();
       const currentPeriod = getCurrentLocalPeriod();
 
@@ -347,7 +361,7 @@ export function RemindersScreen({
       setVoiceAnswer(reply);
       onSpeakAndListen(reply, language, (q) => handleQueryRef.current(q));
     },
-    [activeMedicines, language, onSpeakAndListen, statuses, ui.skippedBadge, ui.takenBadge]
+    [activeMedicines, language, onGoToPrescription, onSpeakAndListen, statuses, ui.skippedBadge, ui.takenBadge]
   );
 
   useEffect(() => {
@@ -357,6 +371,20 @@ export function RemindersScreen({
   useEffect(() => {
     if (hasGuidedRef.current) return;
     hasGuidedRef.current = true;
+
+    if (activeMedicines.length === 0) {
+      const emptyGreeting: Record<SupportedLanguage, string> = {
+        en: 'No medication reminders yet. Please scan and verify your prescription to activate reminders.',
+        ta: 'மருந்து நினைவூட்டல்கள் இன்னும் இல்லை. நினைவூட்டல்களை இயக்க மருந்து சீட்டை ஸ்கேன் செய்யவும்.',
+        hi: 'अभी कोई दवा रिमाइंडर नहीं है। रिमाइंडर सक्रिय करने के लिए कृपया पर्चा स्कैन करें।',
+      };
+      onSpeakAndListen(emptyGreeting[language], language, (s) => {
+        if (isAffirmativeResponse(s) || s.toLowerCase().includes('scan')) {
+          onGoToPrescription();
+        }
+      });
+      return;
+    }
 
     const period = getCurrentLocalPeriod();
     const greetingByPeriod: Record<SchedulePeriod, Record<SupportedLanguage, string>> = {
@@ -447,7 +475,24 @@ export function RemindersScreen({
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+      {activeMedicines.length === 0 ? (
+        <div className="glass-card flex flex-col items-center justify-center rounded-3xl px-6 py-12 text-center">
+          <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-50 text-teal-600">
+            <Pill className="h-7 w-7" aria-hidden="true" />
+          </div>
+          <h2 className="text-lg font-bold text-slate-900">{ui.emptyTitle}</h2>
+          <p className="mt-1.5 max-w-md text-xs text-slate-600 sm:text-sm">{ui.emptyBody}</p>
+          <button
+            type="button"
+            onClick={onGoToPrescription}
+            className="mt-5 inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-teal-600 to-cyan-600 px-5 py-3 text-sm font-bold text-white shadow-sm hover:opacity-95"
+          >
+            <FileScan className="h-4 w-4" aria-hidden="true" />
+            <span>{ui.scanBtn}</span>
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
         {activeMedicines.map((med, idx) => {
           const status = statuses[med.id] || 'pending';
           const isHighlighted = highlightedIds.includes(med.id);
@@ -523,7 +568,8 @@ export function RemindersScreen({
             </div>
           );
         })}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

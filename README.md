@@ -56,7 +56,7 @@ Many patients and elderly users across India face barriers to healthcare access 
 | **AI Integrations** | **Sarvam AI** (`mayura:v1`) for medical conversation & instruction translation; **Google Gemini** (`gemini-3.5-flash-lite`) for prescription OCR |
 | **Active Storage** | Backend in-memory session storage (prototype hospitals & bookings); browser `localStorage` (language preference, voice auth, active & archived medication reminders) |
 | **Future Database** | Optional Supabase configuration placeholders (`SUPABASE_URL`, `SUPABASE_ANON_KEY`) — not active in the current prototype |
-| **Deployment** | Docker Compose (`compose.yaml`, `compose.dev.yaml`) and Render |
+| **Deployment** | Docker Compose (`docker-compose.yml`, `compose.dev.yaml`) and Render |
 
 ---
 
